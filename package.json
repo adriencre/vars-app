@@ -1,0 +1,20 @@
+{
+  "name": "foret-blanche",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --test src/route.test.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "maplibre-gl": "^6.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

@@ -1,0 +1,397 @@
+import './style.css'
+import { route, latest, snap, along, metres, liftLabel, COLORS, PISTES_CLOSE, type Net, type Prefs, type Seed, type Route } from './route.ts'
+import { createMap, pisteData, liftData, fc, line, Marker, Bounds, HEX } from './map.ts'
+import * as F from './friends.ts'
+
+type LL = [number, number]
+type Place = { name: string; sub: string; color: number; p: LL; to: Seed[]; ids: string[]; info: string; search: string }
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!
+const esc = (s: unknown) => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const hm = (s: number) => `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}`
+const mins = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` }
+const km = (m: number) => m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`
+const now = () => { const d = new Date(); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() }
+const dot = (c: number) => `<i class="dot" style="background:${HEX[c] ?? '#7d8a96'}"></i>`
+
+// ---- réglages, gardés sur le téléphone
+const today = new Date().toDateString()
+const conf = Object.assign({ colors: [true, true, true, true], pace: 1, margin: 15, closed: [] as string[], day: today, me: crypto.randomUUID() as string, name: '', group: '', hue: Math.floor(Math.random() * 360) }, JSON.parse(localStorage.getItem('fb') ?? '{}'))
+if (conf.day !== today) { conf.closed = []; conf.day = today } // une fermeture notée hier ne vaut plus aujourd'hui
+const save = () => localStorage.setItem('fb', JSON.stringify(conf))
+save()
+
+const net: Net = await fetch('/data/ski.json').then(r => { if (!r.ok) throw new Error('Données de la carte introuvables'); return r.json() })
+const map = createMap(net, conf.closed)
+if (import.meta.env.DEV) Object.assign(window, { map })
+const loaded = new Promise<void>(r => map.once('load', () => r()))
+const setData = (id: string, d: any) => loaded.then(() => (map.getSource(id) as any).setData(d))
+
+// ---- lieux
+const homeLift = net.lifts.find(l => l.name.startsWith('Sainte-Marie'))!
+const HOME: Place = { name: 'Sainte-Marie', sub: 'Bas des pistes', color: -1, p: homeLift.geom[0], to: [{ n: homeLift.a, s: 0 }], ids: [], info: '', search: '' }
+const places: Place[] = []
+{
+  const groups = new Map<string, typeof net.ways>()
+  for (const w of net.ways) if (w.name && w.ok && w.color >= 0) { const k = w.name + w.color; groups.set(k, [...groups.get(k) ?? [], w]) }
+  for (const g of groups.values()) {
+    const top = g.reduce((a, b) => net.nodes[a.nodes[0]][2] > net.nodes[b.nodes[0]][2] ? a : b).nodes[0]
+    const low = Math.min(...g.map(w => net.nodes[w.nodes.at(-1)!][2])), len = g.reduce((x, w) => x + w.len, 0)
+    places.push({ name: g[0].name, sub: `Piste ${COLORS[g[0].color]}`, color: g[0].color, p: net.nodes[top].slice(0, 2) as LL, to: [{ n: top, s: 0 }], ids: g.map(w => 'w' + w.id), info: `${km(len)} · de ${Math.round(net.nodes[top][2])} m à ${Math.round(low)} m`, search: '' })
+  }
+  for (const l of net.lifts) places.push({ name: l.name, sub: liftLabel(l), color: -1, p: l.geom[0], to: [{ n: l.a, s: 0 }], ids: ['l' + l.id], info: `Dernier départ ${hm(l.close * 60)}${l.est ? ' (estimé)' : ''} · montée ${mins(l.secs)} · arrivée à ${Math.round(net.nodes[l.b][2])} m`, search: '' })
+  for (const p of net.poi) if (['restaurant', 'cafe', 'bar'].includes(p.kind)) places.push({ name: p.name, sub: p.kind === 'restaurant' ? 'Restaurant' : p.kind === 'bar' ? 'Bar' : 'Café', color: -1, p: p.p, to: snap(net, p.p, 600), ids: [], info: '', search: '' })
+  places.push(HOME)
+  for (const p of places) p.search = fold(p.name + ' ' + p.sub)
+}
+
+// ---- position
+type Fix = { p: LL; acc: number; t: number; ele: number | null }
+let me: Fix | null = null, fixes: Fix[] = [], follow = false, watching = false, heading = 0
+let dest: Place | null = null, plan: Route | null = null, nav = false, step = 0
+const prefs = (): Prefs => ({ colors: conf.colors, pace: conf.pace, closed: conf.closed })
+
+/** Sur une remontée : proche du câble et en progression régulière vers le haut. */
+function onLift() {
+  if (!me) return null
+  const old = fixes.find(f => me!.t - f.t < 60000 && metres(f.p, me!.p) > 40)
+  if (!old) return null
+  for (const l of net.lifts) {
+    const a = along(old.p, l.geom), b = along(me.p, l.geom), tol = Math.min(35, Math.max(15, me.acc * 1.5))
+    if (a.d < tol && b.d < tol && b.m - a.m > 40) return { l, left: l.secs * (1 - b.m / l.len) }
+  }
+  return null
+}
+function seeds(): Seed[] {
+  if (!me) return []
+  const l = onLift()
+  return l ? [{ n: l.l.b, s: l.left }] : snap(net, me.p)
+}
+function whereAmI() {
+  if (!me) return { text: '', color: -1, ele: null as number | null }
+  const l = onLift()
+  let best = { d: Infinity, w: null as null | (typeof net.ways)[0], n: 0 }
+  for (const w of net.ways) { const a = along(me.p, w.nodes.map(n => net.nodes[n])); if (a.d < best.d) best = { d: a.d, w, n: w.nodes[a.i] } }
+  const ele = best.d < 40 ? net.nodes[best.n][2] : me.ele
+  if (l) return { text: l.l.name, color: -1, ele: me.ele ?? ele }
+  if (best.w && best.d < Math.max(25, Math.min(me.acc, 50))) return { text: best.w.name || (best.w.color < 0 ? 'Liaison' : `Piste ${COLORS[best.w.color]}`), color: best.w.color, ele }
+  return { text: best.d < 3000 ? `À ${km(best.d)} de la piste ${best.w?.name || 'la plus proche'}` : 'Hors du domaine', color: -1, ele }
+}
+
+let L: Float64Array | null = null
+const limits = () => L ??= latest(net, prefs(), HOME.to)
+const limitFrom = (s: Seed[]) => s.reduce((m, x) => Math.max(m, limits()[x.n] - x.s), -Infinity)
+const el = Object.assign(document.createElement('div'), { className: 'me' })
+el.innerHTML = '<b></b>'
+const marker = new Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' })
+
+function onFix(g: GeolocationPosition) {
+  const c = g.coords, f: Fix = { p: [c.longitude, c.latitude], acc: c.accuracy, t: g.timestamp, ele: c.altitude }
+  const first = !me
+  me = f; fixes = [...fixes.filter(x => f.t - x.t < 90000), f]
+  if (c.heading != null && !Number.isNaN(c.heading) && (c.speed ?? 0) > 1) heading = c.heading
+  marker.setLngLat(f.p).setRotation(heading); if (first) marker.addTo(map)
+  const r = f.acc, ring = Array.from({ length: 33 }, (_, i) => [f.p[0] + Math.cos(i * Math.PI / 16) * r / 79260, f.p[1] + Math.sin(i * Math.PI / 16) * r / 110570])
+  setData('acc', fc([{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }]))
+  if (follow) map.easeTo({ center: f.p, duration: 900, ...(nav ? { bearing: heading, pitch: 60, zoom: Math.max(map.getZoom(), 15.5) } : first ? { zoom: 15.5 } : {}) })
+  record(f)
+  refresh()
+  if (nav) navigate()
+  else if (first && dest) go(dest)
+}
+function refresh() {
+  if (me) {
+    const w = whereAmI()
+    $('#here').hidden = false
+    $('#here').innerHTML = `${w.color >= 0 ? dot(w.color) : ''}<b>${esc(w.text)}</b><small>${w.ele ? Math.round(w.ele) + ' m · ' : ''}GPS ± ${Math.round(me.acc)} m</small>`
+    if (F.ready && conf.group) F.share({ id: conf.me, name: conf.name || 'Skieur', hue: conf.hue, p: me.p, ele: w.ele && Math.round(w.ele), acc: Math.round(me.acc), t: Date.now(), where: w.text }, fixes.length > 1 && metres(fixes[0].p, me.p) > 30)
+  }
+  const s = seeds(), d = $('#deadline'), h = $('#home')
+  h.className = ''
+  if (!me) d.textContent = 'Active ta position pour l’heure limite'
+  else if (!s.length) d.textContent = 'Tu es hors du domaine'
+  else {
+    const lim = limitFrom(s), left = lim - conf.margin * 60 - now()
+    if (now() < 8 * 3600 || now() > PISTES_CLOSE) d.textContent = 'Domaine fermé à cette heure'
+    else if (lim < 0) { d.textContent = 'Aucun retour avec tes couleurs'; h.className = 'late' }
+    else if (lim < now()) { d.textContent = 'Trop tard à skis'; h.className = 'late' }
+    else if (left < 0) { d.textContent = `Pars maintenant, limite ${hm(lim)}`; h.className = 'late' }
+    else { d.textContent = `Pars avant ${hm(lim - conf.margin * 60)}`; if (left < 1800) h.className = 'soon' }
+  }
+}
+setInterval(refresh, 20000)
+
+function locate() {
+  follow = true
+  if (me) map.easeTo({ center: me.p, zoom: Math.max(map.getZoom(), 15.5) })
+  // boussole iOS : la permission doit partir d'un geste
+  const D = window.DeviceOrientationEvent as any
+  if (!watching && D?.requestPermission) D.requestPermission().then((r: string) => r === 'granted' && addEventListener('deviceorientation', (e: any) => {
+    if (e.webkitCompassHeading != null && !(fixes.length > 1 && metres(fixes.at(-2)!.p, me!.p) > 5)) { heading = e.webkitCompassHeading; marker.setRotation(heading) }
+  })).catch(() => {})
+  if (watching) return
+  if (!navigator.geolocation) return sheet('<h2>Pas de GPS</h2><p>Ce navigateur ne donne pas la position.</p>')
+  watching = true
+  navigator.geolocation.watchPosition(onFix, e => {
+    if (e.code === 1) { watching = false; follow = false; sheet('<h2>Position refusée</h2><p>Sur iPhone : Réglages, Confidentialité et sécurité, Service de localisation, Sites web Safari, puis « Lorsque l’app est active » avec la position exacte.</p>') }
+    else if (!me) { $('#here').hidden = false; $('#here').innerHTML = '<b>Recherche du signal GPS…</b>' }
+  }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 })
+}
+
+// ---- panneau du bas
+const S = $('#sheet')
+function sheet(html: string, big = false) {
+  S.innerHTML = `<button class="x" data-do="close" aria-label="Fermer">×</button>${html}`
+  S.className = big ? 'big' : ''; S.hidden = false; S.scrollTop = 0; $('#home').hidden = true
+}
+function close() { S.hidden = true; $('#home').hidden = false; dest = plan = null; nav = false; if (!rec?.on) { lock?.release().catch(() => {}); lock = null }; drawRoute(); document.body.classList.remove('nav') }
+const act: Record<string, (v: string, e: HTMLElement) => void> = { close }
+S.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]'); if (b) act[b.dataset.do!](b.dataset.v ?? '', b) })
+
+function show(p: Place) {
+  dest = p
+  const off = p.ids.length > 0 && p.ids.every(i => conf.closed.includes(i))
+  sheet(`<h2>${p.color >= 0 ? dot(p.color) : ''}${esc(p.name)}</h2><p>${esc(p.sub)}${p.info ? ' · ' + esc(p.info) : ''}</p>
+    <div class="row"><button class="go" data-do="go">Y aller</button>${p.ids.length ? `<button data-do="toggle">${off ? 'Marquer ouverte' : 'Marquer fermée'}</button>` : ''}</div>
+    ${p.ids.length ? '<p class="note">L’ouverture en direct n’est pas connue de l’app. Une fermeture que tu marques est évitée jusqu’à ce soir.</p>' : ''}`)
+}
+act.go = () => dest && go(dest)
+act.toggle = () => {
+  const p = dest!, off = p.ids.every(i => conf.closed.includes(i))
+  conf.closed = off ? conf.closed.filter((i: string) => !p.ids.includes(i)) : [...new Set([...conf.closed, ...p.ids])]
+  changed(); show(p)
+}
+function changed() { L = null; save(); setData('pistes', pisteData(net, conf.closed)); setData('lifts', liftData(net, conf.closed)); refresh() }
+
+function drawRoute() { setData('route', fc(plan ? plan.steps.filter(s => s.coords.length > 1).map(s => line(s.coords, { kind: s.kind })) : [])) }
+
+/** Hors horaires, on prépare la journée : départ fictif à 10 h. */
+const startTime = () => { const t = now(); return t > 8.5 * 3600 && t < PISTES_CLOSE ? t : 10 * 3600 }
+const origin = () => { const s = seeds(); return s.length ? { s, name: 'ta position' } : { s: HOME.to, name: 'Sainte-Marie' } }
+
+function go(p: Place) {
+  dest = p
+  const o = origin(), t = startTime()
+  plan = route(net, prefs(), o.s, p.to, t)
+  drawRoute()
+  if (!plan) return noRoute(p, o.s, t)
+  const r = plan, back = limits()[r.endNode], future = t !== now() && Math.abs(t - now()) > 60
+  const warn = p === HOME ? '' : back < 0 ? 'Depuis l’arrivée, aucun retour à Sainte-Marie avec tes couleurs.' : r.end > back ? 'En y allant, tu ne pourras plus rentrer à Sainte-Marie à skis.' : ''
+  const estim = r.steps.some(s => s.est)
+  sheet(`<h2>${esc(p.name)}</h2><p>Depuis ${o.name}${future ? `, pour un départ à ${hm(t)}` : ''}</p>
+    <div class="facts"><div><b>${mins(r.end - r.start)}</b>arrivée ${hm(r.end)}</div><div><b>${r.lifts}</b>remontée${r.lifts > 1 ? 's' : ''}</div><div><b>${Math.round(r.drop)} m</b>de descente</div><div><b>${r.maxColor < 0 ? '–' : dot(r.maxColor) + COLORS[r.maxColor]}</b>au plus dur</div></div>
+    ${warn ? `<p class="warn">${warn}</p>` : p === HOME ? '' : `<p>Pour rentrer ensuite, repars avant <b>${hm(back - conf.margin * 60)}</b>.</p>`}
+    <div class="row"><button class="go" data-do="start" ${me && o.name === 'ta position' && !future ? '' : 'disabled'}>Démarrer</button></div>
+    ${stepsHtml(r, -1)}
+    <p class="note">Temps estimés, sans la file d’attente.${estim ? ' Les horaires des remontées de Risoul marqués « estimé » sont à vérifier sur place.' : ''} Vérifie les ouvertures : <a href="https://www.vars.com/fr/a-faire-sur-place/infolive/bulletin-ouverture/" target="_blank" rel="noopener">Vars</a>, <a href="https://risoul.labellemontagne.com/fr/ouverture-des-pistes/" target="_blank" rel="noopener">Risoul</a>.</p>`)
+  const b = new Bounds(); r.coords.forEach(c => b.extend(c))
+  if (r.coords.length && !nav) { follow = false; map.fitBounds(b, { padding: { top: 120, bottom: innerHeight * .48, left: 40, right: 60 }, pitch: 50, bearing: map.getBearing(), maxZoom: 15.5 }) }
+}
+function noRoute(p: Place, s: Seed[], t: number) {
+  // quelle couleur débloquerait le trajet ? on l'annonce, on ne l'active jamais seul
+  const c = [...conf.colors]; let need: number[] = []
+  for (let i = 0; i < 4; i++) if (!c[i]) { c[i] = true; need.push(i); if (route(net, { ...prefs(), colors: c }, s, p.to, t)) break; if (i === 3) need = [] }
+  if (need.length && !route(net, { ...prefs(), colors: c }, s, p.to, t)) need = []
+  sheet(`<h2>Pas de trajet vers ${esc(p.name)}</h2><p>${need.length ? `Avec tes couleurs, c’est impossible. Il faudrait aussi accepter : ${need.map(i => dot(i) + COLORS[i]).join(', ')}.` : 'Les remontées nécessaires sont fermées à cette heure, ou tu les as marquées fermées.'}</p>
+    <div class="row"><button data-do="settings">Changer mes couleurs</button></div>
+    <p class="note">Pour rentrer autrement : <a href="https://www.vars.com/fr/a-faire-sur-place/circuler-sur-place/navettes-gratuites-de-vars/" target="_blank" rel="noopener">navettes gratuites de Vars</a>.</p>`)
+}
+const stepsHtml = (r: Route, cur: number) => `<ol>${r.steps.map((s, i) => i < cur ? '' : `<li class="${i === cur ? 'cur' : ''}">${s.kind === 'piste' ? dot(s.color) : `<i class="${s.kind}"></i>`}<div><b>${esc(s.name)}</b><small>${s.kind === 'lift' ? `Avant ${hm(s.close! * 60)}${s.est ? ' (estimé)' : ''}` : s.len ? `${km(s.len)}${s.kind === 'piste' && s.dz < -5 ? ` · ${Math.round(-s.dz)} m de descente` : ''}` : 'À pied ou en navette'}</small></div><span>${mins(s.secs)}</span></li>`).join('')}</ol>`
+
+// ---- guidage
+let lock: WakeLockSentinel | null = null
+const awake = () => navigator.wakeLock?.request('screen').then(l => { lock = l }).catch(() => {})
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); if (nav || rec?.on) awake() } })
+act.start = () => { nav = true; step = 0; follow = true; document.body.classList.add('nav'); awake(); map.easeTo({ center: me!.p, zoom: 15.8, pitch: 60, bearing: heading }); navigate() }
+function navigate() {
+  if (!me || !dest || !plan) return
+  if (metres(me.p, net.nodes[plan.endNode]) < 40 && step >= plan.steps.length - 2) { const n = dest.name; close(); return sheet(`<h2>Arrivé</h2><p>${esc(n)}</p>`) }
+  const d = plan.steps.map(s => s.coords.length > 1 ? along(me!.p, s.coords) : { d: Infinity, m: 0, i: 0 })
+  const tol = 50 + Math.min(me.acc, 50)
+  // on avance étape par étape : une piste croisée plus loin ne doit pas faire sauter le guidage
+  while (step < plan.steps.length - 1 && d[step + 1].d < 20 && (d[step].d > 20 || d[step].m > plan.steps[step].len - 25)) step++
+  if (d[step].d > tol) {
+    const k = d.findIndex((x, i) => i > step && x.d < 25)
+    if (k > 0) step = k
+    else if (!(step === 0 && !plan.steps[0].coords.length && plan.steps[1] && d[1].d < 1500 && now() - plan.start < 60)) {
+      const r = route(net, prefs(), seeds(), dest.to, now())
+      if (!r) { nav = false; document.body.classList.remove('nav'); return noRoute(dest, seeds(), now()) }
+      plan = r; step = 0; drawRoute()
+      d.length = 0; for (const s of plan.steps) d.push(s.coords.length > 1 ? along(me.p, s.coords) : { d: Infinity, m: 0, i: 0 })
+    }
+  }
+  const s = plan.steps[step], next = plan.steps[step + 1], left = Math.max(0, s.len - (d[step]?.m || 0))
+  const rest = plan.steps.slice(step + 1).reduce((x, q) => x + q.secs, 0) + (s.len ? s.secs * left / s.len : s.secs)
+  const missed = plan.steps.slice(step).find(q => q.kind === 'lift' && q !== s && now() + (q.at - s.at) > q.close! * 60)
+  sheet(`<div class="now">${s.kind === 'piste' ? dot(s.color) : `<i class="${s.kind}"></i>`}<div><h2>${esc(s.name)}</h2><p>${s.kind === 'lift' ? 'Prends cette remontée' : s.len ? `Encore ${km(left)}` : 'Rejoins le domaine'}</p></div></div>
+    ${next ? `<p class="next">Ensuite ${next.kind === 'piste' ? dot(next.color) : ''}<b>${esc(next.name)}</b></p>` : ''}
+    ${missed ? `<p class="warn">${esc(missed.name)} risque d’être fermé à ton arrivée.</p>` : ''}
+    <p>Arrivée ${hm(now() + rest)} · ${mins(rest)}</p>${stepsHtml(plan, step + 1)}`)
+}
+
+// ---- recherche
+$('#search').onclick = () => {
+  sheet(`<input id="q" type="search" placeholder="Piste, remontée, restaurant" aria-label="Rechercher" autocomplete="off"><div id="hits"></div>`, true)
+  const q = $<HTMLInputElement>('#q')
+  q.oninput = () => {
+    const w = fold(q.value).split(/\s+/).filter(Boolean)
+    const hits = places.map((p, i) => ({ p, i })).filter(x => w.every(k => x.p.search.includes(k))).sort((a, b) => a.p.name.localeCompare(b.p.name)).slice(0, 60)
+    $('#hits').innerHTML = hits.map(({ p, i }) => `<button data-do="pick" data-v="${i}">${p.color >= 0 ? dot(p.color) : '<i class="dot"></i>'}<b>${esc(p.name)}</b><small>${esc(p.sub)}</small></button>`).join('') || '<p>Aucun résultat. Essaie un nom du plan des pistes.</p>'
+  }
+  q.oninput(null as any); q.focus()
+}
+act.pick = v => { const p = places[+v]; follow = false; map.easeTo({ center: p.p, zoom: 14.6 }); show(p) }
+$('#home').onclick = () => go(HOME)
+
+// ---- réglages
+const installed = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone
+function settings() {
+  sheet(`<h2>Mes pistes</h2><div class="chips">${COLORS.map((c, i) => `<button data-do="color" data-v="${i}" aria-pressed="${conf.colors[i]}">${dot(i)}${c}s</button>`).join('')}</div>
+    <h3>Mon allure</h3><div class="chips">${['Tranquille', 'Normale', 'Rapide'].map((c, i) => `<button data-do="pace" data-v="${i}" aria-pressed="${conf.pace === i}">${c}</button>`).join('')}</div>
+    <h3>Marge pour rentrer</h3><div class="chips">${[10, 15, 30, 45].map(m => `<button data-do="margin" data-v="${m}" aria-pressed="${conf.margin === m}">${m} min</button>`).join('')}</div>
+    <h3>Hors connexion</h3><p id="off">Télécharge le relief en Wi-Fi (environ 20 Mo).</p><div class="row"><button class="go" data-do="download">Télécharger la carte</button></div>
+    ${installed ? '' : '<p class="note">Sur iPhone, ajoute d’abord l’app : bouton Partager de Safari, puis « Sur l’écran d’accueil ». Ouvre-la depuis l’icône et télécharge la carte là.</p>'}
+    ${conf.closed.length ? '<div class="row"><button data-do="reopen">Tout remarquer ouvert</button></div>' : ''}
+    <h3>Piste manquante</h3><p>Descends-la en gardant l’app ouverte à l’écran : l’app enregistre le tracé.</p><div class="row"><button data-do="rec">${rec ? 'Voir mon enregistrement' : 'Enregistrer une piste'}</button></div>
+    <h3>Secours des pistes</h3><div class="row"><a class="btn" href="tel:+33492465814">Vars<br>04 92 46 58 14</a><a class="btn" href="tel:+33492462957">Risoul<br>04 92 46 29 57</a><a class="btn" href="tel:112">Urgences<br>112</a></div>
+    <p class="note">Carte du ${net.date.split('-').reverse().join('/')}. Le balisage sur place a toujours raison. Pistes © OpenStreetMap, relief © Mapterhorn.</p>`, true)
+  offline()
+}
+act.settings = settings; $('#settings').onclick = settings
+act.color = v => { const c = [...conf.colors]; c[+v] = !c[+v]; if (c.some(Boolean)) conf.colors = c; changed(); settings() }
+act.pace = v => { conf.pace = +v; changed(); settings() }
+act.margin = v => { conf.margin = +v; changed(); settings() }
+act.reopen = () => { conf.closed = []; changed(); settings() }
+const demList = () => fetch('/data/dem.json').then(r => r.json() as Promise<string[]>)
+async function offline() {
+  if (!('caches' in window)) return
+  const [list, c] = [await demList(), await caches.open('dem')]
+  const n = (await c.keys()).length, p = document.querySelector('#off')
+  if (p && n >= list.length && navigator.serviceWorker?.controller) p.textContent = 'Carte téléchargée. Elle marche sans réseau.'
+}
+act.download = async (_, b) => {
+  const p = $('#off'); (b as HTMLButtonElement).disabled = true
+  try {
+    if (!('caches' in window) || !navigator.serviceWorker?.controller) throw new Error('Recharge la page puis réessaie : l’app finit de s’installer.')
+    navigator.storage?.persist?.()
+    const list = await demList(), c = await caches.open('dem'); let n = 0
+    const todo = [...list]
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      for (let f; f = todo.pop();) {
+        if (!await c.match('/dem/' + f)) { const r = await fetch('/dem/' + f); if (!r.ok) throw new Error('Téléchargement interrompu. Réessaie, il reprendra où il en était.'); if (!await c.match('/dem/' + f)) await c.put('/dem/' + f, r) }
+        p.textContent = `Téléchargement ${Math.round(++n / list.length * 100)} %`
+      }
+    }))
+    await offline()
+  } catch (e) { p.textContent = e instanceof TypeError ? 'Pas de réseau. Réessaie, le téléchargement reprendra où il en était.' : (e as Error).message }
+  (b as HTMLButtonElement).disabled = false
+}
+
+// ---- enregistrement d'une piste absente de la carte, écrit au fur et à mesure sur le téléphone
+type Rec = { name: string; on: boolean; pts: [number, number, number | null, number][] }
+let rec: Rec | null = JSON.parse(localStorage.getItem('fb-rec') ?? 'null')
+const recLen = () => rec!.pts.reduce((x, p, i, a) => i ? x + metres(a[i - 1], p) : 0, 0)
+function saveRec() {
+  if (rec) localStorage.setItem('fb-rec', JSON.stringify(rec)); else localStorage.removeItem('fb-rec')
+  $('#rec').hidden = !rec?.on
+  if (rec?.on) $('#rec').textContent = `Enregistre ${km(recLen())} · Arrêter`
+}
+function record(f: Fix) {
+  if (!rec?.on || f.acc > 25) return // trop imprécis pour dessiner une piste
+  const last = rec.pts.at(-1)
+  if (last && metres(last, f.p) < 5) return
+  rec.pts.push([f.p[0], f.p[1], f.ele, f.t]); saveRec()
+}
+const gpx = (r: Rec) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Foret Blanche" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(r.name)}</name><trkseg>\n${r.pts.map(p => `<trkpt lat="${p[1].toFixed(6)}" lon="${p[0].toFixed(6)}">${p[2] == null ? '' : `<ele>${p[2].toFixed(1)}</ele>`}<time>${new Date(p[3]).toISOString()}</time></trkpt>`).join('\n')}\n</trkseg></trk></gpx>`
+act.rec = () => {
+  if (!rec) return sheet(`<h2>Enregistrer une piste</h2><p>Place-toi tout en haut, lance l’enregistrement, puis arrête-le en bas. L’écran reste allumé.</p>
+    <input id="rn" maxlength="40" list="miss" placeholder="Nom de la piste" aria-label="Nom de la piste" autocomplete="off"><datalist id="miss"><option>Sagnettes<option>Route à Carlos</datalist>
+    <p class="warn" id="err" hidden>Écris le nom de la piste.</p><div class="row"><button class="go" data-do="recstart">Démarrer l’enregistrement</button></div>`)
+  if (rec.on) return sheet(`<h2>${esc(rec.name)}</h2><p>Enregistrement en cours, ${km(recLen())}.</p><div class="row"><button class="go" data-do="recstop">Arrêter</button></div>`)
+  sheet(`<h2>${esc(rec.name)}</h2><p>${rec.pts.length < 2 ? 'Aucun tracé : le GPS n’a pas donné de position assez précise.' : `${km(recLen())} enregistrés, ${rec.pts.length} points.`}</p>
+    <div class="row"><button class="go" data-do="recsend" ${rec.pts.length < 2 ? 'disabled' : ''}>Envoyer le fichier</button><button data-do="recdel">Effacer</button></div>
+    <p class="note">Le tracé reste sur ce téléphone jusqu’à ce que tu l’effaces.</p>`)
+}
+act.recstart = () => {
+  const name = $<HTMLInputElement>('#rn').value.trim()
+  if (!name) { $('#err').hidden = false; return }
+  rec = { name, on: true, pts: [] }; saveRec(); close(); locate(); awake()
+}
+act.recstop = () => { rec!.on = false; saveRec(); if (!nav) { lock?.release().catch(() => {}); lock = null }; act.rec('', S) }
+act.recdel = (_, b) => { if (b.dataset.sure) { rec = null; saveRec(); close() } else { b.dataset.sure = '1'; b.textContent = 'Effacer pour de bon' } }
+act.recsend = async () => {
+  const file = new File([gpx(rec!)], `${fold(rec!.name).replace(/[^a-z0-9]+/g, '-')}.gpx`, { type: 'application/gpx+xml' })
+  if (navigator.canShare?.({ files: [file] })) return void navigator.share({ files: [file] }).catch(() => {})
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name })
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+}
+$('#rec').onclick = () => act.recstop('', S)
+
+// ---- amis
+const pins = new Map<string, InstanceType<typeof Marker>>()
+let online = false
+const ago = (t: number) => { const s = (Date.now() - t) / 1000; return s < 60 ? 'à l’instant' : `il y a ${mins(s)}` }
+function drawFriends() {
+  for (const [id, m] of pins) if (!F.friends.has(id)) { m.remove(); pins.delete(id) }
+  for (const f of F.friends.values()) {
+    let m = pins.get(f.id)
+    if (!m) {
+      const e = document.createElement('button'); e.className = 'pal'; e.onclick = ev => { ev.stopPropagation(); showFriend(f.id) }
+      m = new Marker({ element: e, anchor: 'bottom' }).setLngLat(f.p).addTo(map); pins.set(f.id, m)
+    }
+    m.setLngLat(f.p)
+    const e = m.getElement(), old = Date.now() - f.t > 120000
+    e.textContent = f.name + (old ? ` · ${mins((Date.now() - f.t) / 1000)}` : ''); e.style.background = old ? '#7d8a96' : `hsl(${f.hue} 65% 38%)`
+  }
+}
+setInterval(drawFriends, 30000)
+function showFriend(id: string) {
+  const f = F.friends.get(id); if (!f) return
+  show({ name: f.name, sub: `${f.where}${f.ele ? ` · ${f.ele} m` : ''} · ${ago(f.t)}`, color: -1, p: f.p, to: snap(net, f.p, 600), ids: [], info: me ? `${km(metres(me.p, f.p))} à vol d’oiseau` : '', search: '' })
+}
+act.pal = showFriend
+function join() { if (F.ready && conf.group) F.join(conf.group, conf.me, o => { online = o; drawFriends(); if (document.querySelector('#pals')) group() }) }
+function group() {
+  if (!F.ready) return sheet('<h2>Amis en direct</h2><p>Pas encore activé : il manque l’adresse et la clé du projet Supabase.</p>')
+  if (!conf.group) return sheet(`<h2>Amis en direct</h2><p>Les membres du groupe voient ta position tant que l’app est ouverte à l’écran.</p>
+    <input id="nm" maxlength="20" placeholder="Ton prénom" aria-label="Ton prénom" value="${esc(conf.name)}"><input id="code" placeholder="Code ou lien reçu (vide pour créer un groupe)" aria-label="Code du groupe" autocapitalize="none" autocomplete="off" value="${esc(F.cleanCode(location.hash))}">
+    <p class="warn" id="err" hidden></p><div class="row"><button class="go" data-do="join">Partager ma position</button></div>`)
+  sheet(`<h2>Mon groupe</h2><p>${online ? 'En direct' : 'Hors ligne, dernières positions connues'}</p>
+    <div id="pals" class="list">${[...F.friends.values()].map(f => `<button data-do="pal" data-v="${esc(f.id)}"><i class="dot" style="background:hsl(${f.hue} 65% 38%)"></i><b>${esc(f.name)}</b><small>${esc(f.where)} · ${ago(f.t)}</small></button>`).join('') || '<p>Personne pour l’instant. Envoie l’invitation.</p>'}</div>
+    <p>Code : <b class="code">${esc(conf.group)}</b></p><div class="row"><button class="go" data-do="invite">Inviter</button><button data-do="leave">Quitter et ne plus partager</button></div>`)
+}
+$('#friends').onclick = group
+act.join = () => {
+  const name = $<HTMLInputElement>('#nm').value.trim(), raw = $<HTMLInputElement>('#code').value.trim(), code = raw ? F.cleanCode(raw) : F.newCode()
+  const err = !name ? 'Écris ton prénom pour que les autres te reconnaissent.' : !code ? 'Ce code n’est pas valide. Il fait 16 caractères.' : ''
+  if (err) { $('#err').hidden = false; $('#err').textContent = err; return }
+  conf.name = name; conf.group = code; save(); history.replaceState(null, '', '/'); locate(); join(); group()
+}
+act.invite = () => {
+  const text = `Rejoins mon groupe Forêt Blanche. Code : ${conf.group}`, url = `${location.origin}/#g=${conf.group}`
+  navigator.share ? navigator.share({ text, url }).catch(() => {}) : navigator.clipboard.writeText(`${text}\n${url}`)
+}
+act.leave = async () => { conf.group = ''; save(); await F.leave(true, conf.me); drawFriends(); group() }
+
+// ---- carte
+map.on('click', e => {
+  if (nav) return
+  const f = map.queryRenderedFeatures(e.point, { layers: ['lift-name', 'piste-name', 'poi', 'piste-hit', 'lift-hit'] })[0]
+  if (!f) return
+  const i = f.properties.i, id = f.source === 'pistes' ? 'w' + net.ways[i].id : f.source === 'lifts' ? 'l' + net.lifts[i].id : ''
+  const w = f.source === 'pistes' ? net.ways[i] : null
+  const p = id ? places.find(p => p.ids.includes(id) && (!w || p.color === w.color)) : places.find(p => p.name === net.poi[i].name)
+  if (p) show(p)
+  else if (w) show({ name: w.name || (w.color < 0 ? 'Liaison' : `Piste ${COLORS[w.color]}`), sub: w.color < 0 ? 'Couleur inconnue, jamais proposée en trajet' : 'Sans nom sur la carte', color: w.color, p: net.nodes[w.nodes[0]].slice(0, 2) as LL, to: [{ n: w.nodes[0], s: 0 }], ids: ['w' + w.id], info: km(w.len), search: '' })
+})
+map.on('dragstart', () => { follow = false })
+$('#locate').onclick = locate
+let flat = false
+$('#dim').onclick = () => { flat = !flat; $('#dim').textContent = flat ? '3D' : '2D'; $('#dim').ariaLabel = flat ? 'Passer en relief' : 'Passer en vue à plat'; map.easeTo({ pitch: flat ? 0 : 62, bearing: flat ? 0 : 205 }) }
+
+saveRec(); refresh(); drawFriends(); join()
+if (F.cleanCode(location.hash) && !conf.group) group()
+// déjà autorisé : on démarre le GPS sans redemander
+navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') locate() }).catch(() => {})
+if (rec?.on) { locate(); awake() } // l'app a été fermée pendant un enregistrement : on reprend
+if (import.meta.env.PROD) navigator.serviceWorker?.register('/sw.js')

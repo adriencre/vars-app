@@ -1,0 +1,16 @@
+services:
+  foret-blanche:
+    image: foret-blanche:latest
+    build:
+      context: .
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_KEY: ${VITE_SUPABASE_KEY:-}
+    ports:
+      - "30080:8080"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

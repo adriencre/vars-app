@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Forêt Blanche</title>
+<meta name="description" content="Carte en relief, itinéraires et retour à temps sur Vars et Risoul.">
+<meta name="theme-color" content="#eaf2f8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Forêt Blanche">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-180.png">
+</head>
+<body>
+<div id="map" role="application" aria-label="Carte en relief de Vars et Risoul"></div>
+<header id="top">
+  <button id="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><span>Où veux-tu aller ?</span></button>
+  <button id="settings" aria-label="Réglages"><svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
+</header>
+<div id="here" role="status" hidden></div>
+<button id="rec" hidden></button>
+<nav id="tools">
+  <button id="friends" aria-label="Amis"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-4 3-6 6.5-6s6.5 2 6.5 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.500c2 .8 3.500 2.600 3.500 5.500"/></svg></button>
+  <button id="dim" aria-label="Passer en vue à plat">2D</button>
+  <button id="locate" aria-label="Ma position"><svg viewBox="0 0 24 24"><path d="M20.500 3.500 3.500 10.500l7 3 3 7z"/></svg></button>
+</nav>
+<button id="home"><svg viewBox="0 0 24 24"><path d="M4 11.500 12 4.500l8 7V20H4z"/></svg><span><b>Rentrer à Sainte-Marie</b><small id="deadline">Active ta position pour l’heure limite</small></span></button>
+<section id="sheet" aria-live="polite" hidden></section>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
