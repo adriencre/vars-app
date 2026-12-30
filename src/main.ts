@@ -1,10 +1,11 @@
 import './style.css'
 import { route, latest, snap, along, ahead, turn, metres, liftLabel, COLORS, PISTES_CLOSE, type Net, type Prefs, type Seed, type Route, type Step } from './route.ts'
-import { createMap, pisteData, liftData, fc, line, Marker, Bounds, HEX } from './map.ts'
+import { createMap, pisteData, liftData, fc, line, Marker, Bounds, HEX, HEADING } from './map.ts'
 import * as F from './friends.ts'
 
 type LL = [number, number]
-type Place = { name: string; sub: string; color: number; p: LL; to: Seed[]; ids: string[]; info: string; search: string }
+type Facts = [string, string][] // valeur, légende
+type Place = { name: string; sub: string; color: number; p: LL; to: Seed[]; ids: string[]; info: Facts; search: string }
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -12,6 +13,9 @@ const hm = (s: number) => `${Math.floor(s / 3600)} h ${String(Math.floor(s % 360
 const mins = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` }
 const km = (m: number) => m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`
 const now = () => { const d = new Date(); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() }
+const facts = (f: Facts) => f.length ? `<div class="facts">${f.map(([v, l]) => `<div><b>${v}</b>${l}</div>`).join('')}</div>` : ''
+const ico = (d: string) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`
+const CHAIR = 'M3 7 21 2M12 5v9m-5-3v6h10v-6M7 17l-2 4', FORK = 'M7 3v18M4 3v5a3 3 0 0 0 6 0V3M17 21V3c-2.500 1-4 4-4 7s1.500 4 4 4', HOUSE = 'M4 11.500 12 4.500l8 7V20H4z', CROSS = 'M6 6l12 12M18 6 6 18'
 const dot = (c: number) => `<i class="dot" style="background:${HEX[c] ?? '#7d8a96'}"></i>`
 
 if (import.meta.env.DEV && location.search === '?demo') await import('./demo.ts') // faux GPS, absent de la version publiée
@@ -33,7 +37,7 @@ fetch('/data/base.json').then(r => r.json()).then(d => setData('base', d)).catch
 
 // ---- lieux
 const homeLift = net.lifts.find(l => l.name.startsWith('Sainte-Marie'))!
-const HOME: Place = { name: 'Sainte-Marie', sub: 'Bas des pistes', color: -1, p: homeLift.geom[0], to: [{ n: homeLift.a, s: 0 }], ids: [], info: '', search: '' }
+const HOME: Place = { name: 'Sainte-Marie', sub: 'Bas des pistes', color: -1, p: homeLift.geom[0], to: [{ n: homeLift.a, s: 0 }], ids: [], info: [], search: '' }
 const places: Place[] = []
 {
   const groups = new Map<string, typeof net.ways>()
@@ -41,10 +45,10 @@ const places: Place[] = []
   for (const g of groups.values()) {
     const top = g.reduce((a, b) => net.nodes[a.nodes[0]][2] > net.nodes[b.nodes[0]][2] ? a : b).nodes[0]
     const low = Math.min(...g.map(w => net.nodes[w.nodes.at(-1)!][2])), len = g.reduce((x, w) => x + w.len, 0)
-    places.push({ name: g[0].name, sub: `Piste ${COLORS[g[0].color]}`, color: g[0].color, p: net.nodes[top].slice(0, 2) as LL, to: [{ n: top, s: 0 }], ids: g.map(w => 'w' + w.id), info: `${km(len)} · de ${Math.round(net.nodes[top][2])} m à ${Math.round(low)} m`, search: '' })
+    places.push({ name: g[0].name, sub: `Piste ${COLORS[g[0].color]}`, color: g[0].color, p: net.nodes[top].slice(0, 2) as LL, to: [{ n: top, s: 0 }], ids: g.map(w => 'w' + w.id), info: [[km(len), 'de long'], [`${Math.round(net.nodes[top][2] - low)} m`, 'de dénivelé'], [`${Math.round(net.nodes[top][2])} m`, 'au départ']], search: '' })
   }
-  for (const l of net.lifts) places.push({ name: l.name, sub: liftLabel(l), color: -1, p: l.geom[0], to: [{ n: l.a, s: 0 }], ids: ['l' + l.id], info: `Dernier départ ${hm(l.close * 60)}${l.est ? ' (estimé)' : ''} · montée ${mins(l.secs)} · arrivée à ${Math.round(net.nodes[l.b][2])} m`, search: '' })
-  for (const p of net.poi) if (['restaurant', 'cafe', 'bar'].includes(p.kind)) places.push({ name: p.name, sub: p.kind === 'restaurant' ? 'Restaurant' : p.kind === 'bar' ? 'Bar' : 'Café', color: -1, p: p.p, to: snap(net, p.p, 600), ids: [], info: '', search: '' })
+  for (const l of net.lifts) places.push({ name: l.name, sub: liftLabel(l), color: -1, p: l.geom[0], to: [{ n: l.a, s: 0 }], ids: ['l' + l.id], info: [[hm(l.close * 60), l.est ? 'fermeture estimée' : 'dernier départ'], [mins(l.secs), 'de montée'], [`${Math.round(net.nodes[l.b][2])} m`, 'en haut']], search: '' })
+  for (const p of net.poi) if (['restaurant', 'cafe', 'bar'].includes(p.kind)) places.push({ name: p.name, sub: p.kind === 'restaurant' ? 'Restaurant' : p.kind === 'bar' ? 'Bar' : 'Café', color: -1, p: p.p, to: snap(net, p.p, 600), ids: [], info: [], search: '' })
   places.push(HOME)
   for (const p of places) p.search = fold(p.name + ' ' + p.sub)
 }
@@ -110,20 +114,20 @@ function refresh() {
   if (me) {
     const w = whereAmI()
     $('#here').hidden = false
-    $('#here').innerHTML = `${w.color >= 0 ? dot(w.color) : ''}<b>${esc(w.text)}</b><small>${w.ele ? Math.round(w.ele) + ' m · ' : ''}GPS ± ${Math.round(me.acc)} m</small>`
+    $('#here').innerHTML = `${w.color >= 0 ? dot(w.color) : ''}<b>${esc(w.text)}</b><small>${[w.ele ? `${Math.round(w.ele)} m d’altitude` : '', me.acc > 25 ? `GPS à ${Math.round(me.acc)} m près` : ''].filter(Boolean).join(' · ')}</small>`
     if (F.ready && conf.group) F.share({ id: conf.me, name: conf.name || 'Skieur', hue: conf.hue, p: me.p, ele: w.ele && Math.round(w.ele), acc: Math.round(me.acc), t: Date.now(), where: w.text }, fixes.length > 1 && metres(fixes[0].p, me.p) > 30)
   }
-  const s = seeds(), d = $('#deadline'), h = $('#home')
-  h.className = ''
-  if (!me) d.textContent = 'Active ta position pour l’heure limite'
+  const s = seeds(), d = $('#deadline'), h = $('#home'), big = $('#limit')
+  h.className = big.textContent = ''
+  if (!me) d.textContent = watching ? 'Recherche de ta position…' : 'Active ta position'
   else if (!s.length) d.textContent = 'Tu es hors du domaine'
   else {
     const lim = limitFrom(s), left = lim - conf.margin * 60 - now()
-    if (now() < 8 * 3600 || now() > PISTES_CLOSE) d.textContent = 'Fermé à cette heure d’après les horaires'
+    if (now() < 8 * 3600 || now() > PISTES_CLOSE) d.textContent = 'Fermé à cette heure'
     else if (lim < 0) { d.textContent = 'Aucun retour avec tes couleurs'; h.className = 'late' }
     else if (lim < now()) { d.textContent = 'Trop tard d’après les horaires'; h.className = 'late' }
-    else if (left < 0) { d.textContent = `Pars maintenant, limite ${hm(lim)}`; h.className = 'late' }
-    else { d.textContent = `Pars avant ${hm(lim - conf.margin * 60)}`; if (left < 1800) h.className = 'soon' }
+    else if (left < 0) { d.textContent = 'Pars maintenant, limite'; big.textContent = hm(lim); h.className = 'late' }
+    else { d.textContent = 'Pars avant'; big.textContent = hm(lim - conf.margin * 60); if (left < 1800) h.className = 'soon' }
   }
 }
 setInterval(refresh, 20000)
@@ -134,27 +138,45 @@ function locate() {
   if (me) map.easeTo({ center: me.p, zoom: Math.max(map.getZoom(), 15.5) })
   if (watching) return
   if (!navigator.geolocation) return sheet('<h2>Pas de GPS</h2><p>Ce navigateur ne donne pas la position.</p>')
-  watching = true
+  watching = true; refresh()
   navigator.geolocation.watchPosition(onFix, e => {
-    if (e.code === 1) { watching = false; follow = false; sheet('<h2>Position refusée</h2><p>Sur iPhone : Réglages, Confidentialité et sécurité, Service de localisation, Sites web Safari, puis « Lorsque l’app est active » avec la position exacte.</p>') }
+    if (e.code === 1) { watching = false; follow = false; refresh(); sheet('<h2>Position refusée</h2><p>Sur iPhone : Réglages, Confidentialité et sécurité, Service de localisation, Sites web Safari, puis « Lorsque l’app est active » avec la position exacte.</p>') }
     else if (!me) { $('#here').hidden = false; $('#here').innerHTML = '<b>Recherche du signal GPS…</b>' }
   }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 })
 }
 
 // ---- panneau du bas
 const S = $('#sheet')
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
 function sheet(html: string, big = false) {
-  S.innerHTML = `<button class="x" data-do="close" aria-label="Fermer">×</button>${html}`
-  S.className = big ? 'big' : ''; S.hidden = false; S.scrollTop = 0; $('#home').hidden = true
+  clearTimeout(leaving); S.style.transform = ''
+  const was = S.hidden ? '' : S.querySelector('header')?.textContent, y = S.scrollTop
+  S.innerHTML = `<header><button class="x" data-do="close" aria-label="Fermer">${ico(CROSS)}</button></header>${html}`
+  const head = S.querySelector('header')!; head.prepend(S.querySelector(':scope > :is(h2, #q)')!)
+  // même panneau redessiné (un réglage vient de changer) : on garde la place dans la liste
+  S.className = big ? 'big' : ''; S.hidden = false; S.scrollTop = was === head.textContent ? y : 0; $('#home').hidden = true
+}
+let leaving: ReturnType<typeof setTimeout> | undefined
+const slideOut = () => { S.style.transform = 'translateY(100%)'; clearTimeout(leaving); leaving = setTimeout(() => { S.style.transform = ''; if (nav) S.hidden = true; else close() }, calm.matches ? 0 : 180) }
+{ // glisser vers le bas pour fermer
+  let y0: number | null = null, dy = 0
+  S.addEventListener('touchstart', e => { dy = 0; y0 = S.scrollTop <= 0 && !(e.target as HTMLElement).closest('input') ? e.touches[0].clientY : null }, { passive: true })
+  S.addEventListener('touchmove', e => {
+    if (y0 == null) return
+    dy = e.touches[0].clientY - y0
+    if (dy <= 0) { y0 = null; dy = 0; S.classList.remove('drag'); S.style.transform = ''; return }
+    e.preventDefault(); S.classList.add('drag'); S.style.transform = `translateY(${dy}px)`
+  }, { passive: false })
+  for (const n of ['touchend', 'touchcancel']) S.addEventListener(n, () => { if (y0 == null) return; y0 = null; S.classList.remove('drag'); if (dy > 90) slideOut(); else S.style.transform = '' })
 }
 function close() { S.hidden = true; $('#home').hidden = false; dest = plan = null; endNav(); if (!rec?.on) { lock?.release().catch(() => {}); lock = null }; drawRoute() }
-const act: Record<string, (v: string, e: HTMLElement) => void> = { close: () => { if (nav) S.hidden = true; else close() } }
+const act: Record<string, (v: string, e: HTMLElement) => void> = { close: slideOut }
 S.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]'); if (b) act[b.dataset.do!](b.dataset.v ?? '', b) })
 
 function show(p: Place) {
   dest = p
   const off = p.ids.length > 0 && p.ids.every(i => conf.closed.includes(i))
-  sheet(`<h2>${p.color >= 0 ? dot(p.color) : ''}${esc(p.name)}</h2><p>${esc(p.sub)}${p.info ? ' · ' + esc(p.info) : ''}</p>
+  sheet(`<h2>${p.color >= 0 ? dot(p.color) : ''}${esc(p.name)}</h2><p>${esc(p.sub)}</p>${facts(p.info)}
     <div class="row"><button class="go" data-do="go">Y aller</button>${p.ids.length ? `<button data-do="toggle">${off ? 'Marquer ouverte' : 'Marquer fermée'}</button>` : ''}</div>
     ${p.ids.length ? '<p class="note">L’ouverture en direct n’est pas connue de l’app. Une fermeture que tu marques est évitée jusqu’à ce soir.</p>' : ''}`)
 }
@@ -175,6 +197,7 @@ const origin = () => { const s = seeds(); return s.length ? { s, name: 'ta posit
 
 function go(p: Place) {
   dest = p
+  if (p === HOME && me && !seeds().length) return sheet('<h2>Tu es loin des pistes</h2><p>Le trajet de retour et l’heure limite s’affichent dès que tu es à moins de 1,5 km du domaine.</p>')
   const o = origin(), t = now()
   plan = find(o.s, p.to, t)
   drawRoute()
@@ -184,14 +207,15 @@ function go(p: Place) {
   const warn = p === HOME || shut.length ? '' : back < 0 ? 'Depuis l’arrivée, aucun retour à Sainte-Marie avec tes couleurs.' : r.end > back ? 'En y allant, tu ne pourras plus rentrer à Sainte-Marie à skis.' : ''
   const estim = r.steps.some(s => s.est)
   sheet(`<h2>${esc(p.name)}</h2><p>Depuis ${o.name}</p>
-    <div class="facts"><div><b>${mins(r.end - r.start)}</b>arrivée ${hm(r.end)}</div><div><b>${r.lifts}</b>remontée${r.lifts > 1 ? 's' : ''}</div><div><b>${Math.round(r.drop)} m</b>de descente</div><div><b>${r.maxColor < 0 ? '–' : dot(r.maxColor) + COLORS[r.maxColor]}</b>au plus dur</div></div>
-    ${shut.length ? `<p class="warn">D’après les horaires connus, ${shut.length > 1 ? 'ces remontées sont fermées' : 'cette remontée est fermée'} à ton passage : ${shut.map(s => esc(s.name)).join(', ')}. Vérifie sur place avant de t’engager.</p>` : ''}
+    <div class="hero"><strong>${mins(r.end - r.start)}</strong><span>arrivée <b>${hm(r.end)}</b></span></div>
+    ${facts([[`${r.lifts}`, r.lifts > 1 ? 'remontées' : 'remontée'], [`${Math.round(r.drop)} m`, 'de descente'], [r.maxColor < 0 ? '–' : dot(r.maxColor) + COLORS[r.maxColor], 'au plus dur']])}
+    ${shut.length ? `<p class="warn">Fermé à ton passage d’après l’horaire : ${shut.map(s => esc(s.name)).join(', ')}. Vérifie sur place avant de t’engager.</p>` : ''}
     ${warn ? `<p class="warn">${warn}</p>` : p === HOME || shut.length ? '' : `<p>Pour rentrer ensuite, repars avant <b>${hm(back - conf.margin * 60)}</b>.</p>`}
     <div class="row">${!me ? '<button class="go" data-do="locate">Activer ma position</button>' : `<button class="go" data-do="start" ${o.name === 'ta position' ? '' : 'disabled'}>${o.name === 'ta position' ? 'Démarrer' : 'Tu es trop loin des pistes'}</button>`}</div>
     ${stepsHtml(r, -1)}
     <p class="note">Temps estimés, sans la file d’attente.${estim ? ' Les horaires des remontées de Risoul marqués « estimé » sont à vérifier sur place.' : ''} Vérifie les ouvertures : <a href="https://www.vars.com/fr/a-faire-sur-place/infolive/bulletin-ouverture/" target="_blank" rel="noopener">Vars</a>, <a href="https://risoul.labellemontagne.com/fr/ouverture-des-pistes/" target="_blank" rel="noopener">Risoul</a>.</p>`)
   const b = new Bounds(); r.coords.forEach(c => b.extend(c))
-  if (r.coords.length && !nav) { follow = false; map.fitBounds(b, { padding: { top: 120, bottom: innerHeight * .48, left: 40, right: 60 }, pitch: 50, bearing: map.getBearing(), maxZoom: 15.5 }) }
+  if (r.coords.length && !nav) { follow = false; map.fitBounds(b, { padding: { top: 140, bottom: innerHeight * .6, left: 40, right: 70 }, pitch: 50, bearing: map.getBearing(), maxZoom: 15.5 }) }
 }
 function noRoute(p: Place, s: Seed[], t: number) {
   // quelle couleur débloquerait le trajet ? on l'annonce, on ne l'active jamais seul
@@ -202,13 +226,12 @@ function noRoute(p: Place, s: Seed[], t: number) {
     <div class="row"><button data-do="settings">Changer mes couleurs</button></div>
     <p class="note">Pour rentrer autrement : <a href="https://www.vars.com/fr/a-faire-sur-place/circuler-sur-place/navettes-gratuites-de-vars/" target="_blank" rel="noopener">navettes gratuites de Vars</a>.</p>`)
 }
-const stepsHtml = (r: Route, cur: number) => `<ol>${r.steps.map((s, i) => i < cur ? '' : `<li class="${i === cur ? 'cur' : ''}">${s.kind === 'piste' ? dot(s.color) : `<i class="${s.kind}"></i>`}<div><b>${esc(s.name)}</b><small>${s.kind === 'lift' ? `${s.shut ? 'Fermée d’après l’horaire : ' : 'Avant '}${hm(s.close! * 60)}${s.est ? ' (estimé)' : ''}` : s.len ? `${km(s.len)}${s.kind === 'piste' && s.dz < -5 ? ` · ${Math.round(-s.dz)} m de descente` : ''}` : 'À pied ou en navette'}</small></div><span>${mins(s.secs)}</span></li>`).join('')}</ol>`
+const stepsHtml = (r: Route, cur: number) => `<ol>${r.steps.map((s, i) => i < cur ? '' : `<li class="${s.kind}${i === cur ? ' cur' : ''}" style="--c:${s.kind === 'piste' ? HEX[s.color] ?? '#7d8a96' : 'var(--ink)'}"><div><b>${esc(s.name)}</b><small>${s.kind === 'lift' ? `${s.shut ? 'Fermée d’après l’horaire : ' : 'Avant '}${hm(s.close! * 60)}${s.est ? ' (estimé)' : ''}` : s.len ? `${km(s.len)}${s.kind === 'piste' && s.dz < -5 ? ` · ${Math.round(-s.dz)} m de descente` : ''}` : 'À pied ou en navette'}</small></div><span>${mins(s.secs)}</span></li>`).join('')}</ol>`
 
 // ---- guidage : caméra derrière le skieur, carte dans le sens de la marche
 let lock: WakeLockSentinel | null = null
 const awake = () => navigator.wakeLock?.request('screen').then(l => { lock = l }).catch(() => {})
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); if (nav || rec?.on) awake() } })
-const calm = matchMedia('(prefers-reduced-motion: reduce)')
 let anim = 0, course = 0, zoomTo: number | null = null, holding = false
 /** Le GPS donne un point par seconde : on glisse de l'un à l'autre, repère et caméra ensemble. */
 function glide(to: LL, bearing: number) {
@@ -243,14 +266,14 @@ act.stop = () => close()
 $('#navbar').addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]'); if (b) act[b.dataset.do!]('', b) })
 
 const arrow = (deg: number) => (deg = Math.abs(deg) < 25 ? 0 : deg, `<svg class="turn" viewBox="0 0 24 24" style="transform:rotate(${Math.round(deg)}deg)"><path d="M12 21V4M5 11l7-7 7 7"/></svg>`)
-const chair = '<svg class="turn" viewBox="0 0 24 24"><path d="M3 7 21 2M12 5v9m-5-3v6h10v-6M7 17l-2 4"/></svg>'
+const chair = `<svg class="turn" viewBox="0 0 24 24"><path d="${CHAIR}"/></svg>`
 const flag = '<svg class="turn" viewBox="0 0 24 24"><path d="M6 22V3h12l-3 4.500 3 4.500H6"/></svg>'
 const chip = (s: Step) => s.kind === 'piste' ? `<span class="chip" style="background:${HEX[s.color]}">${esc(s.name)}</span>` : `<b>${esc(s.name)}</b>`
 const said = (d: number) => Math.abs(d) < 25 ? 'Tout droit' : Math.abs(d) > 140 ? 'Demi-tour' : `${Math.abs(d) < 60 ? 'Légèrement à' : 'À'} ${d < 0 ? 'gauche' : 'droite'}`
 
 function navigate() {
   if (!me || !dest || !plan) return
-  if (metres(me.p, net.nodes[plan.endNode]) < 40 && step >= plan.steps.length - 2) { const n = dest.name; close(); return sheet(`<h2>Arrivé</h2><p>${esc(n)}</p>`) }
+  if (metres(me.p, net.nodes[plan.endNode]) < 40 && step >= plan.steps.length - 2) { const n = dest.name; close(); return sheet(`<h2>Tu es arrivé</h2><p>${esc(n)}, à ${hm(now())}.</p><div class="row"><button class="go" data-do="close">Terminer</button></div>`) }
   const measure = () => plan!.steps.map(s => s.coords.length > 1 ? along(me!.p, s.coords) : { d: Infinity, m: 0, i: 0 })
   let d = measure()
   const tol = 50 + Math.min(me.acc, 50), before = step
@@ -281,7 +304,7 @@ function navigate() {
     : [arrow(deg), `${km(left)} · ${said(deg).toLowerCase()}`, chip(named)]
   $('#banner').hidden = $('#navbar').hidden = false
   $('#banner').innerHTML = `${icon}<div><strong>${big}</strong>${small}</div>`
-  $('#navbar').innerHTML = `${missed ? `<p>${esc(missed.name)} : hors horaires connus</p>` : ''}<button data-do="stop" aria-label="Arrêter le guidage">×</button><div><strong>${mins(rest)}</strong><span>${km(dist)} · arrivée ${hm(now() + rest)}</span></div><button data-do="steps">Étapes</button>`
+  $('#navbar').innerHTML = `${missed ? `<p>${esc(missed.name)} : hors horaires connus</p>` : ''}<button data-do="stop" aria-label="Arrêter le guidage">${ico(CROSS)}</button><div><strong>${mins(rest)}</strong><span>${km(dist)} · arrivée ${hm(now() + rest)}</span></div><button data-do="steps">Étapes</button>`
   // seul le trajet restant est surligné
   setData('route', fc(plan.steps.slice(step).map((q, i) => ({ q, c: i || !q.coords.length || at.d > tol ? q.coords : [me!.p, ...q.coords.slice(at.i + 1)] })).filter(x => x.c.length > 1).map(x => line(x.c, { kind: x.q.kind }))))
   if (step !== before) zoomTo = s.kind === 'lift' ? 15.4 : 16.4
@@ -295,26 +318,30 @@ $('#search').onclick = () => {
   const q = $<HTMLInputElement>('#q')
   q.oninput = () => {
     const w = fold(q.value).split(/\s+/).filter(Boolean)
-    const hits = places.map((p, i) => ({ p, i })).filter(x => w.every(k => x.p.search.includes(k))).sort((a, b) => a.p.name.localeCompare(b.p.name)).slice(0, 60)
-    $('#hits').innerHTML = hits.map(({ p, i }) => `<button data-do="pick" data-v="${i}">${p.color >= 0 ? dot(p.color) : '<i class="dot"></i>'}<b>${esc(p.name)}</b><small>${esc(p.sub)}</small></button>`).join('') || '<p>Aucun résultat. Essaie un nom du plan des pistes.</p>'
+    const starts = (p: Place) => w.every(k => ` ${p.search}`.includes(` ${k}`)) // « 2 » : Mélézet 2 avant Mélézet 1 R12
+    const hits = places.map((p, i) => ({ p, i })).filter(x => w.every(k => x.p.search.includes(k))).sort((a, b) => +starts(b.p) - +starts(a.p) || a.p.name.localeCompare(b.p.name)).slice(0, 60)
+    $('#hits').innerHTML = hits.map(({ p, i }) => `<button data-do="pick" data-v="${i}">${p.color >= 0 ? dot(p.color) : ico(p === HOME ? HOUSE : p.ids.length ? CHAIR : FORK)}<b>${esc(p.name)}</b><small>${esc(p.sub)}</small></button>`).join('') || '<p>Aucun résultat. Essaie un nom du plan des pistes.</p>'
   }
   q.oninput(null as any); q.focus()
 }
 act.pick = v => { const p = places[+v]; follow = false; map.easeTo({ center: p.p, zoom: 14.6 }); show(p) }
-$('#home').onclick = () => go(HOME)
+// sans position, on l'active d'abord : onFix lance le trajet au premier point reçu
+$('#home').onclick = () => { if (me) go(HOME); else { dest = HOME; locate() } }
 
 // ---- réglages
 const installed = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone
 function settings() {
-  sheet(`<h2>Mes pistes</h2><div class="chips">${COLORS.map((c, i) => `<button data-do="color" data-v="${i}" aria-pressed="${conf.colors[i]}">${dot(i)}${c}s</button>`).join('')}</div>
-    <h3>Mon allure</h3><div class="chips">${['Tranquille', 'Normale', 'Rapide'].map((c, i) => `<button data-do="pace" data-v="${i}" aria-pressed="${conf.pace === i}">${c}</button>`).join('')}</div>
-    <h3>Marge pour rentrer</h3><div class="chips">${[10, 15, 30, 45].map(m => `<button data-do="margin" data-v="${m}" aria-pressed="${conf.margin === m}">${m} min</button>`).join('')}</div>
-    <h3>Hors connexion</h3><p id="off">Télécharge le relief en Wi-Fi (environ 20 Mo).</p><div class="row"><button class="go" data-do="download">Télécharger la carte</button></div>
-    ${installed ? '' : '<p class="note">Sur iPhone, ajoute d’abord l’app : bouton Partager de Safari, puis « Sur l’écran d’accueil ». Ouvre-la depuis l’icône et télécharge la carte là.</p>'}
-    ${conf.closed.length ? '<div class="row"><button data-do="reopen">Tout remarquer ouvert</button></div>' : ''}
-    <h3>Piste manquante</h3><p>Descends-la en gardant l’app ouverte à l’écran : l’app enregistre le tracé.</p><div class="row"><button data-do="rec">${rec ? 'Voir mon enregistrement' : 'Enregistrer une piste'}</button></div>
-    <h3>Secours des pistes</h3><div class="row"><a class="btn" href="tel:+33492465814">Vars<br>04 92 46 58 14</a><a class="btn" href="tel:+33492462957">Risoul<br>04 92 46 29 57</a><a class="btn" href="tel:112">Urgences<br>112</a></div>
-    <p class="note">Carte du ${net.date.split('-').reverse().join('/')}. Le balisage sur place a toujours raison. Pistes © OpenStreetMap, relief © Mapterhorn.</p>`, true)
+  const seg = (what: string, items: [number, string][], cur: number) => `<div class="seg">${items.map(([v, t]) => `<button data-do="${what}" data-v="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`
+  sheet(`<h2>Réglages</h2>
+    <section class="card sos"><h3>Secours</h3><div class="row"><a class="btn" href="tel:+33492465814"><b>Vars</b>04 92 46 58 14</a><a class="btn" href="tel:+33492462957"><b>Risoul</b>04 92 46 29 57</a><a class="btn" href="tel:112"><b>Urgences</b>112</a></div></section>
+    <section class="card"><h3>Pistes acceptées</h3><div class="picks">${COLORS.map((c, i) => `<button data-do="color" data-v="${i}" aria-pressed="${conf.colors[i]}" style="--c:${HEX[i]}">${dot(i)}${c[0].toUpperCase()}${c.slice(1)}s</button>`).join('')}</div>
+    <h3>Allure</h3>${seg('pace', [[0, 'Tranquille'], [1, 'Normale'], [2, 'Rapide']], conf.pace)}
+    <h3>Marge pour rentrer</h3>${seg('margin', [10, 15, 30, 45].map(m => [m, `${m} min`]), conf.margin)}
+    ${conf.closed.length ? '<div class="row"><button data-do="reopen">Rouvrir tout ce que j’ai marqué fermé</button></div>' : ''}</section>
+    <section class="card"><h3>Carte hors connexion</h3><p id="off">À télécharger en Wi-Fi, environ 20 Mo.</p><div class="row"><button class="go" data-do="download">Télécharger la carte</button></div>
+    ${installed ? '' : '<p class="note">D’abord, ajoute l’app : bouton Partager de Safari, puis « Sur l’écran d’accueil ». Ouvre-la depuis l’icône et télécharge la carte là.</p>'}</section>
+    <section class="card"><h3>Piste manquante</h3><p>Descends-la avec l’app ouverte à l’écran : le tracé s’enregistre.</p><div class="row"><button data-do="rec">${rec ? 'Voir mon enregistrement' : 'Enregistrer une piste'}</button></div></section>
+    <p class="note">Le balisage sur place a toujours raison. Carte du ${net.date.split('-').reverse().join('/')}. Pistes © OpenStreetMap, relief © Mapterhorn.</p>`, true)
   offline()
 }
 act.settings = settings; $('#settings').onclick = settings
@@ -327,7 +354,7 @@ async function offline() {
   if (!('caches' in window)) return
   const [list, c] = [await demList(), await caches.open('dem')]
   const n = (await c.keys()).length, p = document.querySelector('#off')
-  if (p && n >= list.length && navigator.serviceWorker?.controller) p.textContent = 'Carte téléchargée. Elle marche sans réseau.'
+  if (p && n >= list.length && navigator.serviceWorker?.controller) { p.textContent = 'Carte téléchargée. Elle marche sans réseau.'; p.className = 'ok'; $('[data-do=download]').hidden = true }
 }
 act.download = async (_, b) => {
   const p = $('#off'); (b as HTMLButtonElement).disabled = true
@@ -407,12 +434,12 @@ function drawFriends() {
 setInterval(drawFriends, 30000)
 function showFriend(id: string) {
   const f = F.friends.get(id); if (!f) return
-  show({ name: f.name, sub: `${f.where}${f.ele ? ` · ${f.ele} m` : ''} · ${ago(f.t)}`, color: -1, p: f.p, to: snap(net, f.p, 600), ids: [], info: me ? `${km(metres(me.p, f.p))} à vol d’oiseau` : '', search: '' })
+  show({ name: f.name, sub: `${f.where}${f.ele ? ` · ${f.ele} m` : ''} · ${ago(f.t)}`, color: -1, p: f.p, to: snap(net, f.p, 600), ids: [], info: me ? [[km(metres(me.p, f.p)), 'à vol d’oiseau']] : [], search: '' })
 }
 act.pal = showFriend
 function join() { if (F.ready && conf.group) F.join(conf.group, conf.me, o => { online = o; drawFriends(); if (document.querySelector('#pals')) group() }) }
 function group() {
-  if (!F.ready) return sheet('<h2>Amis en direct</h2><p>Pas encore activé : il manque l’adresse et la clé du projet Supabase.</p>')
+  if (!F.ready) return sheet('<h2>Amis en direct</h2><p>Pas encore disponible.</p>')
   if (!conf.group) return sheet(`<h2>Amis en direct</h2><p>Les membres du groupe voient ta position tant que l’app est ouverte à l’écran.</p>
     <input id="nm" maxlength="20" placeholder="Ton prénom" aria-label="Ton prénom" value="${esc(conf.name)}"><input id="code" placeholder="Code ou lien reçu (vide pour créer un groupe)" aria-label="Code du groupe" autocapitalize="none" autocomplete="off" value="${esc(F.cleanCode(location.hash))}">
     <p class="warn" id="err" hidden></p><div class="row"><button class="go" data-do="join">Partager ma position</button></div>`)
@@ -420,7 +447,7 @@ function group() {
     <div id="pals" class="list">${[...F.friends.values()].map(f => `<button data-do="pal" data-v="${esc(f.id)}"><i class="dot" style="background:hsl(${f.hue} 65% 38%)"></i><b>${esc(f.name)}</b><small>${esc(f.where)} · ${ago(f.t)}</small></button>`).join('') || '<p>Personne pour l’instant. Envoie l’invitation.</p>'}</div>
     <p>Code : <b class="code">${esc(conf.group)}</b></p><div class="row"><button class="go" data-do="invite">Inviter</button><button data-do="leave">Quitter et ne plus partager</button></div>`)
 }
-$('#friends').onclick = group
+$('#friends').onclick = group; $('#friends').hidden = !F.ready
 act.join = () => {
   const name = $<HTMLInputElement>('#nm').value.trim(), raw = $<HTMLInputElement>('#code').value.trim(), code = raw ? F.cleanCode(raw) : F.newCode()
   const err = !name ? 'Écris ton prénom pour que les autres te reconnaissent.' : !code ? 'Ce code n’est pas valide. Il fait 16 caractères.' : ''
@@ -442,10 +469,10 @@ map.on('click', e => {
   const w = f.source === 'pistes' ? net.ways[i] : null
   const p = id ? places.find(p => p.ids.includes(id) && (!w || p.color === w.color)) : places.find(p => p.name === net.poi[i].name)
   if (p) show(p)
-  else if (w) show({ name: w.name || (w.color < 0 ? 'Liaison' : `Piste ${COLORS[w.color]}`), sub: w.color < 0 ? 'Couleur inconnue, jamais proposée en trajet' : 'Sans nom sur la carte', color: w.color, p: net.nodes[w.nodes[0]].slice(0, 2) as LL, to: [{ n: w.nodes[0], s: 0 }], ids: ['w' + w.id], info: km(w.len), search: '' })
+  else if (w) show({ name: w.name || (w.color < 0 ? 'Liaison' : `Piste ${COLORS[w.color]}`), sub: w.color < 0 ? 'Couleur inconnue, jamais proposée en trajet' : 'Sans nom sur la carte', color: w.color, p: net.nodes[w.nodes[0]].slice(0, 2) as LL, to: [{ n: w.nodes[0], s: 0 }], ids: ['w' + w.id], info: [[km(w.len), 'de long']], search: '' })
 })
 $('#locate').onclick = locate
-$('#dim').onclick = () => { flat = !flat; $('#dim').textContent = flat ? '3D' : '2D'; $('#dim').ariaLabel = flat ? 'Passer en relief' : 'Passer en vue à plat'; if (nav) recenter(); else map.easeTo({ pitch: flat ? 0 : 62, bearing: flat ? 0 : 205 }) }
+$('#dim').onclick = () => { flat = !flat; $('#dim').textContent = flat ? '3D' : '2D'; $('#dim').ariaLabel = flat ? 'Passer en relief' : 'Passer en vue à plat'; if (nav) recenter(); else map.easeTo({ pitch: flat ? 0 : 62, bearing: flat ? 0 : HEADING }) }
 
 saveRec(); refresh(); drawFriends(); join()
 if (F.cleanCode(location.hash) && !conf.group) group()

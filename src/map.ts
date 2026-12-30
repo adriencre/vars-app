@@ -20,9 +20,11 @@ export function liftData(net: Net, closed: string[]) {
   return fc(net.lifts.map((l, i) => line(l.geom, { i, name: l.name, x: no.has('l' + l.id) })))
 }
 
+export const HEADING = 270 // Risoul en haut, Vars en bas : le domaine, tout en longueur, remplit un écran de téléphone
+const DOMAIN = (net: Net) => net.lifts.flatMap(l => l.geom).reduce((b, p) => b.extend([p[0], p[1]]), new maplibregl.LngLatBounds())
 export function createMap(net: Net, closed: string[]) {
   const map = new maplibregl.Map({
-    container: 'map', center: [6.664, 44.592], zoom: 12.6, pitch: 62, bearing: 205, maxPitch: 78, minZoom: 11, maxZoom: 18,
+    container: 'map', bounds: DOMAIN(net), fitBoundsOptions: { padding: { top: 90, bottom: 110, left: 16, right: 16 }, pitch: 50, bearing: HEADING }, maxPitch: 78, minZoom: 11, maxZoom: 18,
     maxBounds: [[6.50, 44.48], [6.81, 44.71]], attributionControl: false,
     style: {
       version: 8,
@@ -52,8 +54,8 @@ export function createMap(net: Net, closed: string[]) {
         { id: 'route-walk', type: 'line', source: 'route', filter: ['==', ['get', 'kind'], 'walk'], paint: { 'line-color': '#16202a', 'line-width': 3, 'line-dasharray': [1, 1.5] } },
         { id: 'piste-hit', type: 'line', source: 'pistes', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 26 } },
         { id: 'lift-hit', type: 'line', source: 'lifts', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 22 } },
-        { id: 'piste-name', type: 'symbol', source: 'pistes', minzoom: 13, filter: ['!=', ['get', 'name'], ''], layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': z(13, 11, 17, 16), 'text-max-angle': 38 }, paint: { 'text-color': color, 'text-halo-color': '#fff', 'text-halo-width': 2 } },
-        { id: 'lift-name', type: 'symbol', source: 'lifts', minzoom: 12.5, layout: { 'symbol-placement': 'line-center', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': z(12, 10, 17, 14), 'text-max-angle': 60 }, paint: { 'text-color': '#fff', 'text-halo-color': '#2b3a47', 'text-halo-width': 2.2 } },
+        { id: 'piste-name', type: 'symbol', source: 'pistes', minzoom: 13, filter: ['!=', ['get', 'name'], ''], layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': z(13, 11, 17, 16), 'text-max-angle': 38, 'text-pitch-alignment': 'viewport' }, paint: { 'text-color': color, 'text-halo-color': '#fff', 'text-halo-width': 2 } },
+        { id: 'lift-name', type: 'symbol', source: 'lifts', minzoom: 12.5, layout: { 'symbol-placement': 'line-center', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': z(12, 10, 17, 14), 'text-max-angle': 60, 'text-pitch-alignment': 'viewport' }, paint: { 'text-color': '#fff', 'text-halo-color': '#2b3a47', 'text-halo-width': 2.2 } },
         { id: 'poi', type: 'symbol', source: 'poi', minzoom: 14, filter: ['in', ['get', 'kind'], ['literal', ['restaurant', 'cafe', 'bar', 'toilets']]], layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 12, 'text-max-width': 8 }, paint: { 'text-color': '#8a4a12', 'text-halo-color': '#fff', 'text-halo-width': 1.8 } },
         { id: 'peak', type: 'symbol', source: 'poi', filter: ['in', ['get', 'kind'], ['literal', ['peak', 'pass']]], layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11, 'text-anchor': 'bottom' }, paint: { 'text-color': '#2f4a5e', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } },
         { id: 'place', type: 'symbol', source: 'poi', filter: ['all', ['==', ['get', 'kind'], 'place'], ['!=', ['get', 'place'], 'locality']], layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': z(11, 12, 15, 17) }, paint: { 'text-color': '#0f2c42', 'text-halo-color': '#fff', 'text-halo-width': 2.2 } },
@@ -61,6 +63,8 @@ export function createMap(net: Net, closed: string[]) {
     },
   })
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
+  // les crédits restent lisibles 5 s, puis se replient derrière le « i »
+  setTimeout(() => { const a = document.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open') }, 5000)
   return map
 }
 export const Marker = maplibregl.Marker
