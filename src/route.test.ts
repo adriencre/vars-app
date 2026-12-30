@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { route, latest, snap, type Net, type Prefs } from './route.ts'
+import { route, latest, snap, turn, metres, type Net, type Prefs } from './route.ts'
 
 const net: Net = JSON.parse(readFileSync(new URL('../public/data/ski.json', import.meta.url), 'utf8'))
 const all: Prefs = { colors: [true, true, true, true], pace: 1, closed: [] }
@@ -43,6 +43,26 @@ test('plan officiel : la descente du Bois Noir vers Sainte-Marie est rouge, pas 
   const base = lift('Bois Noir')
   assert.equal(route(net, { ...all, colors: [true, true, false, false] }, at(base.b), at(base.a), 10 * H), null)
   assert.ok(route(net, all, at(base.b), at(base.a), 10 * H))
+})
+test('hors horaires : refusé par défaut, possible et signalé si on les ignore', () => {
+  const from = at(lift('Homme de Pierre').a), t = 21 * H, c = lift('Plate')
+  assert.equal(route(net, all, from, home, t), null)
+  const r = route(net, { ...all, anyHour: true }, from, home, t)!
+  assert.ok(r.steps.filter(s => s.kind === 'lift').every(s => s.shut))
+  assert.ok(!route(net, { ...all, anyHour: true }, from, home, 11 * H)!.steps.some(s => s.shut))
+  const avoid = route(net, { ...all, anyHour: true, closed: ['l' + c.id] }, from, home, t)
+  assert.ok(!avoid?.steps.some(s => s.name === c.name)) // une fermeture notée à la main reste respectée
+})
+test('le tracé d’un trajet est continu, sans morceau en double', () => {
+  const r = route(net, { ...all, colors: [true, true, false, false] }, at(lift('Homme de Pierre').a), home, 13 * H)!
+  const drawn = r.coords.reduce((x, c, i, a) => i ? x + metres(a[i - 1], c) : 0, 0)
+  assert.ok(Math.abs(drawn - r.len) < r.len * .01, `${drawn} / ${r.len}`)
+})
+test('le sens du virage : gauche négatif, droite positif', () => {
+  const o: [number, number] = [6.66, 44.59], n: [number, number] = [6.66, 44.591], e: [number, number] = [6.662, 44.591], w: [number, number] = [6.658, 44.591]
+  assert.equal(Math.round(turn([o, n], [n, e])), 90)
+  assert.equal(Math.round(turn([o, n], [n, w])), -90)
+  assert.equal(Math.round(turn([o, n], [n, [6.66, 44.592]])), 0)
 })
 test('hors du domaine, aucun point d’accroche', () => assert.equal(snap(net, [2.35, 48.85]).length, 0))
 test('exemples lisibles', () => {

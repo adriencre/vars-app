@@ -3,8 +3,8 @@ export type P = [number, number, number]
 export type Way = { id: number; name: string; color: number; nodes: number[]; len: number; ok: boolean }
 export type Lift = { id: number; name: string; type: string; a: number; b: number; secs: number; len: number; open: number; close: number; est: boolean; geom: [number, number][] }
 export type Net = { date: string; nodes: P[]; edges: [number, number, number, number, number][]; ways: Way[]; lifts: Lift[]; poi: { name: string; kind: string; place?: string; p: [number, number]; ele?: string }[] }
-export type Prefs = { colors: boolean[]; pace: number; closed: string[] }
-export type Step = { kind: 'piste' | 'lift' | 'walk'; name: string; color: number; len: number; dz: number; secs: number; at: number; close?: number; est?: boolean; coords: [number, number][] }
+export type Prefs = { colors: boolean[]; pace: number; closed: string[]; anyHour?: boolean } // anyHour : ignorer les horaires, qui peuvent être faux
+export type Step = { kind: 'piste' | 'lift' | 'walk'; name: string; color: number; len: number; dz: number; secs: number; at: number; close?: number; est?: boolean; shut?: boolean; coords: [number, number][] }
 export type Seed = { n: number; s: number }
 type Arc = { from: number; to: number; secs: number; len: number; dz: number; way: number; lift?: Lift; wait: number }
 
@@ -70,7 +70,7 @@ export function route(net: Net, p: Prefs, from: Seed[], to: Seed[], t0: number):
     if (g !== undefined && t + g < endT) { endT = t + g; end = n }
     for (const a of by[n]) {
       let board = t + a.wait
-      if (a.lift) { board = Math.max(board, a.lift.open * 60); if (board > a.lift.close * 60) continue }
+      if (a.lift && !p.anyHour) { board = Math.max(board, a.lift.open * 60); if (board > a.lift.close * 60) continue }
       const u = board + a.secs
       if (u < best[a.to]) { best[a.to] = u; prev[a.to] = a; h.push(u, a.to) }
     }
@@ -92,8 +92,9 @@ export function route(net: Net, p: Prefs, from: Seed[], to: Seed[], t0: number):
     const pts = a.lift ? a.lift.geom : [xy(a.from), xy(a.to)]
     if (last && last.kind === kind && !a.lift && last.name === name && last.color === color) {
       last.len += a.len; last.dz += a.dz; last.secs += secs; last.coords.push(...pts)
-    } else steps.push({ kind, name, color, len: a.len, dz: a.dz, secs, at, coords: [...pts], close: a.lift?.close, est: a.lift?.est })
+    } else steps.push({ kind, name, color, len: a.len, dz: a.dz, secs, at, coords: [...pts], close: a.lift?.close, est: a.lift?.est, shut: !!p.anyHour && !!a.lift && (at + a.wait > a.lift.close * 60 || at + a.wait < a.lift.open * 60) })
   }
+  const coords = steps.flatMap(s => s.coords) // avant la fusion, qui rallonge les étapes sur place
   const real = steps.filter(s => s.kind !== 'walk' || s.len > 60 || !s.len)
   // une jonction de quelques mètres ne mérite pas une étape ; deux bouts de la même piste se recollent
   const merged: Step[] = []
@@ -103,7 +104,7 @@ export function route(net: Net, p: Prefs, from: Seed[], to: Seed[], t0: number):
     else merged.push(s)
   }
   return {
-    steps: merged, start: t0, end: endT, endNode: end, coords: steps.flatMap(s => s.coords),
+    steps: merged, start: t0, end: endT, endNode: end, coords,
     len: path.reduce((x, a) => x + a.len, 0), drop: -path.reduce((x, a) => x + (a.lift ? 0 : Math.min(a.dz, 0)), 0),
     lifts: path.filter(a => a.lift).length, maxColor: Math.max(-1, ...steps.map(s => s.color)),
   }
@@ -148,4 +149,17 @@ export function along(p: XY, line: XY[]) {
     m += L
   }
   return best
+}
+
+/** Cap en degrés (0 = nord) de a vers b. */
+export const cap = (a: XY, b: XY) => (Math.atan2((b[0] - a[0]) * 79260, (b[1] - a[1]) * 110570) * 180 / Math.PI + 360) % 360
+/** Premier point à au moins `m` mètres de p, sinon le dernier. */
+const far = <T extends XY>(p: XY, line: T[], m: number) => line.find(q => metres(p, q) >= m) ?? line.at(-1)
+/** Cap de la ligne devant p. */
+export function ahead(p: XY, line: XY[], m = 35) { const q = far(p, line, m); return q && metres(p, q) > 3 ? cap(p, q) : null }
+/** Angle à prendre en passant d'un tronçon au suivant : négatif = gauche, positif = droite. */
+export function turn(from: XY[], to: XY[], m = 40) {
+  if (from.length < 2 || to.length < 2) return 0
+  const end = from.at(-1)!, a = far(end, [...from].reverse(), m)!, b = far(to[0], to, m)!
+  return ((cap(to[0], b) - cap(a, end) + 540) % 360) - 180
 }
