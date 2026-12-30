@@ -29,7 +29,7 @@ export function createMap(net: Net, closed: string[]) {
       sources: {
         dem: { type: 'raster-dem', tiles: [location.origin + '/dem/{z}-{x}-{y}.webp'], encoding: 'terrarium', tileSize: 512, minzoom: 9, maxzoom: 14, attribution: '© Mapterhorn' },
         shade: { type: 'raster-dem', tiles: [location.origin + '/dem/{z}-{x}-{y}.webp'], encoding: 'terrarium', tileSize: 512, minzoom: 9, maxzoom: 14 },
-        base: { type: 'geojson', data: '/data/base.json', attribution: '© OpenStreetMap' },
+        base: { type: 'geojson', data: fc([]), attribution: '© OpenStreetMap' },
         pistes: { type: 'geojson', data: pisteData(net, closed) },
         lifts: { type: 'geojson', data: liftData(net, closed) },
         route: { type: 'geojson', data: fc([]) }, acc: { type: 'geojson', data: fc([]) },

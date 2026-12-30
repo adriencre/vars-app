@@ -28,6 +28,8 @@ const map = createMap(net, conf.closed)
 if (import.meta.env.DEV) Object.assign(window, { map })
 const loaded = new Promise<void>(r => map.once('load', () => r()))
 const setData = (id: string, d: any) => loaded.then(() => (map.getSource(id) as any).setData(d))
+// Chargé ici et pas par MapLibre : dans Safari, son worker ne passe pas par le service worker, donc rien hors ligne.
+fetch('/data/base.json').then(r => r.json()).then(d => setData('base', d)).catch(e => console.error('Fond de carte', e))
 
 // ---- lieux
 const homeLift = net.lifts.find(l => l.name.startsWith('Sainte-Marie'))!
