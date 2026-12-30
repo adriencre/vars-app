@@ -60,6 +60,8 @@ body.nav #tools { top: calc(env(safe-area-inset-top) + 156px) } body.nav #here {
 body.nav .me { width: 54px; height: 54px; border: 0; border-radius: 0; background: #fff; clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); box-shadow: none }
 body.nav .me b { inset: 6px 7px 5px; margin: 0; border: 0; background: #1769d2; clip-path: inherit }
 .me { width: 26px; height: 26px; border-radius: 50%; background: #1769d2; border: 4px solid #fff; box-shadow: 0 1px 8px #0f2c4280 }
+.me.still b { display: none }
+body.nav .me b { display: block }
 .me b { position: absolute; left: 50%; top: -15px; margin-left: -8px; border: 8px solid transparent; border-top: 0; border-bottom: 11px solid #1769d2 }
 .pal { min-height: 34px; padding: 0 12px; color: #fff; font-weight: 650; font-size: 14px; border: 2px solid #fff; border-radius: 17px }
 #map .maplibregl-ctrl-bottom-left { bottom: calc(env(safe-area-inset-bottom) + 84px) }

@@ -52,7 +52,8 @@ const places: Place[] = []
 // ---- position
 type Fix = { p: LL; acc: number; t: number; ele: number | null }
 let flat = false
-let me: Fix | null = null, fixes: Fix[] = [], follow = false, watching = false, heading = 0
+let me: Fix | null = null, fixes: Fix[] = [], follow = false, watching = false
+let heading: number | null = null // direction du GPS seul : iOS redemande l’accès à la boussole à chaque lancement
 let dest: Place | null = null, plan: Route | null = null, nav = false, step = 0
 const prefs = (): Prefs => ({ colors: conf.colors, pace: conf.pace, closed: conf.closed })
 
@@ -94,7 +95,8 @@ function onFix(g: GeolocationPosition) {
   const first = !me
   me = f; fixes = [...fixes.filter(x => f.t - x.t < 90000), f]
   if (c.heading != null && !Number.isNaN(c.heading) && (c.speed ?? 0) > 1) heading = c.heading
-  if (!nav) marker.setLngLat(f.p).setRotation(heading)
+  el.classList.toggle('still', heading == null)
+  if (!nav) marker.setLngLat(f.p).setRotation(heading ?? 0)
   if (first) marker.addTo(map)
   const r = f.acc, ring = Array.from({ length: 33 }, (_, i) => [f.p[0] + Math.cos(i * Math.PI / 16) * r / 79260, f.p[1] + Math.sin(i * Math.PI / 16) * r / 110570])
   setData('acc', fc([{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }]))
@@ -130,11 +132,6 @@ function locate() {
   if (nav) return recenter()
   follow = true
   if (me) map.easeTo({ center: me.p, zoom: Math.max(map.getZoom(), 15.5) })
-  // boussole iOS : la permission doit partir d'un geste
-  const D = window.DeviceOrientationEvent as any
-  if (!watching && D?.requestPermission) D.requestPermission().then((r: string) => r === 'granted' && addEventListener('deviceorientation', (e: any) => {
-    if (e.webkitCompassHeading != null && !(fixes.length > 1 && metres(fixes.at(-2)!.p, me!.p) > 5)) { heading = e.webkitCompassHeading; if (!nav) marker.setRotation(heading) }
-  })).catch(() => {})
   if (watching) return
   if (!navigator.geolocation) return sheet('<h2>Pas de GPS</h2><p>Ce navigateur ne donne pas la position.</p>')
   watching = true
@@ -237,7 +234,7 @@ function endNav() {
   if (!nav) return
   nav = false; cancelAnimationFrame(anim); zoomTo = null; document.body.classList.remove('nav')
   for (const i of ['#banner', '#navbar', '#recenter']) $(i).hidden = true
-  if (me) marker.setLngLat(me.p).setRotation(heading)
+  if (me) marker.setLngLat(me.p).setRotation(heading ?? 0)
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 })
 }
 act.start = () => { nav = true; step = 0; course = map.getBearing(); document.body.classList.add('nav'); S.hidden = true; $('#home').hidden = true; awake(); recenter() }
@@ -289,7 +286,7 @@ function navigate() {
   setData('route', fc(plan.steps.slice(step).map((q, i) => ({ q, c: i || !q.coords.length || at.d > tol ? q.coords : [me!.p, ...q.coords.slice(at.i + 1)] })).filter(x => x.c.length > 1).map(x => line(x.c, { kind: x.q.kind }))))
   if (step !== before) zoomTo = s.kind === 'lift' ? 15.4 : 16.4
   const front = [...s.coords.slice(at.i + 1), ...(next?.coords ?? [])]
-  glide(me.p, (at.d < tol ? ahead(me.p, front) : null) ?? heading)
+  glide(me.p, (at.d < tol ? ahead(me.p, front) : null) ?? heading ?? course)
 }
 
 // ---- recherche
