@@ -178,6 +178,7 @@ function show(p: Place) {
   const off = p.ids.length > 0 && p.ids.every(i => conf.closed.includes(i))
   sheet(`<h2>${p.color >= 0 ? dot(p.color) : ''}${esc(p.name)}</h2><p>${esc(p.sub)}</p>${facts(p.info)}
     <div class="row"><button class="go" data-do="go">Y aller</button>${p.ids.length ? `<button data-do="toggle">${off ? 'Marquer ouverte' : 'Marquer fermée'}</button>` : ''}</div>
+    ${net.ways.some(w => w.est && p.ids.includes('w' + w.id)) ? '<p class="note">Tracé repéré sur photo aérienne, à confirmer sur place.</p>' : ''}
     ${p.ids.length ? '<p class="note">L’ouverture en direct n’est pas connue de l’app. Une fermeture que tu marques est évitée jusqu’à ce soir.</p>' : ''}`)
 }
 act.locate = () => locate()
@@ -392,7 +393,7 @@ function record(f: Fix) {
 const gpx = (r: Rec) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Foret Blanche" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(r.name)}</name><trkseg>\n${r.pts.map(p => `<trkpt lat="${p[1].toFixed(6)}" lon="${p[0].toFixed(6)}">${p[2] == null ? '' : `<ele>${p[2].toFixed(1)}</ele>`}<time>${new Date(p[3]).toISOString()}</time></trkpt>`).join('\n')}\n</trkseg></trk></gpx>`
 act.rec = () => {
   if (!rec) return sheet(`<h2>Enregistrer une piste</h2><p>Place-toi tout en haut, lance l’enregistrement, puis arrête-le en bas. L’écran reste allumé.</p>
-    <input id="rn" maxlength="40" list="miss" placeholder="Nom de la piste" aria-label="Nom de la piste" autocomplete="off"><datalist id="miss"><option>Sagnettes<option>Route à Carlos</datalist>
+    <input id="rn" maxlength="40" placeholder="Nom de la piste" aria-label="Nom de la piste" autocomplete="off">
     <p class="warn" id="err" hidden>Écris le nom de la piste.</p><div class="row"><button class="go" data-do="recstart">Démarrer l’enregistrement</button></div>`)
   if (rec.on) return sheet(`<h2>${esc(rec.name)}</h2><p>Enregistrement en cours, ${km(recLen())}.</p><div class="row"><button class="go" data-do="recstop">Arrêter</button></div>`)
   sheet(`<h2>${esc(rec.name)}</h2><p>${rec.pts.length < 2 ? 'Aucun tracé : le GPS n’a pas donné de position assez précise.' : `${km(recLen())} enregistrés, ${rec.pts.length} points.`}</p>

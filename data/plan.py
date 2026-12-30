@@ -53,7 +53,13 @@ PLAN = {
     1195999843: [None],  # OSM : sans nom
     1483951851: [('Marmotte', 1)],  # OSM : sans nom
     1483951855: [('Heureux', 1)],  # OSM : sans nom
+    253711885: [('Route à Carlos', 1)],  # OSM : Liaison Vars ; en pointillés sur le plan, car derrière la crête
 }
+# Pistes du plan absentes d'OSM : (nom, couleur, tracé). Marquées `est` dans l'app, à confirmer sur place.
+EXTRA = [
+    # Chemin visible sur l'orthophoto IGN, d'Olympique Supérieure (sous Bérardie) à Sagnes : 2377 -> 2329 m, comme sur le plan.
+    ('Sagnettes', 1, [(6.660261, 44.58745), (6.660534, 44.587304), (6.660821, 44.587221), (6.660917, 44.587119), (6.660753, 44.586954), (6.660493, 44.586749), (6.660384, 44.586545), (6.660315, 44.586331), (6.660294, 44.586116), (6.660384, 44.585883), (6.660562, 44.585698), (6.660985, 44.585575), (6.661382, 44.585542), (6.662175, 44.585295)]),
+]
 # Orthographe du plan (articles « Le, La, Les » déjà retirés).
 NAMES = {
     'Faucon': 'Faucons',

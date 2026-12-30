@@ -71,3 +71,11 @@ test('exemples lisibles', () => {
     console.log(a, '→', b, r && Math.round((r.end - r.start) / 60) + ' min', r?.steps.map(s => `${s.kind[0]}:${s.name}[${s.color}] ${Math.round(s.len)}m ${Math.round(s.dz)} ${Math.round(s.secs)}s`))
   }
 })
+test('Sagnettes et Route à Carlos : on y va et on en repart', () => {
+  for (const name of ['Sagnettes', 'Route à Carlos']) {
+    const w = net.ways.find(w => w.name === name)!
+    assert.ok(route(net, all, home, at(w.nodes[0]), 11 * H), `aller ${name}`)
+    const back = route(net, all, at(w.nodes[Math.floor(w.nodes.length / 2)]), home, 11 * H)
+    assert.equal(back?.steps[0].name, name)
+  }
+})

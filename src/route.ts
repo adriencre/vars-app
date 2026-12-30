@@ -1,6 +1,6 @@
 // Moteur d’itinéraire : graphe orienté pistes + remontées. Heures en secondes depuis minuit (horaires des remontées en minutes).
 export type P = [number, number, number]
-export type Way = { id: number; name: string; color: number; nodes: number[]; len: number; ok: boolean }
+export type Way = { id: number; name: string; color: number; nodes: number[]; len: number; ok: boolean; est?: boolean }
 export type Lift = { id: number; name: string; type: string; a: number; b: number; secs: number; len: number; open: number; close: number; est: boolean; geom: [number, number][] }
 export type Net = { date: string; nodes: P[]; edges: [number, number, number, number, number][]; ways: Way[]; lifts: Lift[]; poi: { name: string; kind: string; place?: string; p: [number, number]; ele?: string }[] }
 export type Prefs = { colors: boolean[]; pace: number; closed: string[]; anyHour?: boolean } // anyHour : ignorer les horaires, qui peuvent être faux

@@ -1,6 +1,6 @@
 """OSM + relief -> public/data/*.json et public/dem. Usage : python3 data/build.py"""
 import json, math, os, re, urllib.request, collections
-from plan import PLAN, NAMES, LIFTS, NO_LIFTS, OFFICIAL
+from plan import PLAN, EXTRA, NAMES, LIFTS, NO_LIFTS, OFFICIAL
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -107,6 +107,7 @@ for e in RAW:
         o, c = HOURS.get(name, H('900', '1615'))     # Risoul : horaire non publié, valeur prudente
         lifts.append({'id': e['id'], 'name': LIFTS.get(name, name), 'type': aw, 'a': node(g[0]), 'b': node(g[-1]), 'secs': round(secs), 'len': round(L),
             'open': o, 'close': c, 'est': name not in HOURS, 'geom': [[round(x, 6), round(y, 6)] for x, y in g]})
+for k, (name, c, g) in enumerate(EXTRA): add_way(k+1, name, c, g, True); ways[-1]['est'] = True
 
 # ---- jonctions à pied/en glisse (index way = -1)
 owner = {n: wi for wi, w in enumerate(ways) if w['ok'] for n in w['nodes']}
