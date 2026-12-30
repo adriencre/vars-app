@@ -36,15 +36,16 @@ h2, h3, strong, #home b, .facts b, .go { font-family: var(--round) }
 #home small { font-size: 15px; font-weight: 500; opacity: .88 }
 #limit { font-size: 28px; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums } #limit:empty { display: none }
 #home.soon { background: var(--sun); color: var(--ink) } #home.late { background: var(--warn) }
-#rec { position: fixed; top: calc(var(--top) + 140px); left: 12px; background: var(--warn); color: #fff; font-variant-numeric: tabular-nums; box-shadow: var(--lift) }
+#rec { position: fixed; bottom: calc(var(--bot) + 98px); right: 12px; background: var(--warn); color: #fff; font-variant-numeric: tabular-nums; box-shadow: var(--lift) }
 #map .maplibregl-ctrl-bottom-left { bottom: calc(var(--bot) + 90px) }
 
 /* ---- panneau du bas */
-#sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: auto; max-height: 56dvh; overflow: auto; overscroll-behavior: contain; background: var(--snow); border-radius: 26px 26px 0 0; padding: 0 18px calc(var(--bot) + 20px); box-shadow: 0 -6px 32px #0f2c4238; transition: transform .2s var(--out); animation: rise .3s var(--out) }
+#sheet { position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); max-width: 520px; margin: auto; max-height: min(56dvh, 100dvh - var(--top) - 12px - var(--kb, 0px)); overflow: auto; overscroll-behavior: contain; background: var(--snow); border-radius: 26px 26px 0 0; padding: 0 18px calc(var(--bot) + 20px); box-shadow: 0 -6px 32px #0f2c4238; transition: transform .2s var(--out); animation: rise .3s var(--out) }
 #sheet.drag { transition: none }
 #sheet:has(.warn:not([hidden])) { max-height: 76dvh }
+#sheet:has(input) { animation: none } /* Safari place mal un champ activé pendant que le panneau monte */
 @keyframes rise { from { transform: translateY(100%) } }
-#sheet.big { height: calc(100dvh - var(--top) - 12px); max-height: none }
+#sheet.big { height: calc(100dvh - var(--top) - 12px - var(--kb, 0px)); max-height: none }
 #sheet > header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; margin: 0 -18px; padding: 22px 18px 8px; background: var(--snow) }
 #sheet > header::before { content: ''; position: absolute; top: 8px; left: 50%; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: #b9c9d4 }
 #sheet > header > :first-child { flex: 1; min-width: 0 }
@@ -103,9 +104,9 @@ body.nav :is(#top, #friends, #locate, .maplibregl-ctrl-bottom-left) { display: n
 #navbar div { flex: 1; text-align: center; font-variant-numeric: tabular-nums } #navbar strong { display: block; font-size: 30px; line-height: 1.05; letter-spacing: -.02em } #navbar span { font-size: 15px; color: var(--soft) }
 #navbar p { flex-basis: 100%; font-size: 15px; text-align: center; color: var(--warn); font-weight: 650 } #navbar [data-do=stop] { width: 54px; height: 54px; padding: 0; display: grid; place-items: center; border-radius: 50% }
 #recenter { position: fixed; right: 12px; bottom: calc(var(--bot) + 106px); background: #1769d2; color: #fff; box-shadow: var(--lift) }
-body.nav #tools { top: calc(var(--top) + 164px) } body.nav #rec { top: calc(var(--top) + 164px) }
+body.nav #tools { top: calc(var(--top) + 164px) } body.nav #rec { inset: calc(var(--top) + 164px) auto auto 12px }
 body.nav #here { top: auto; bottom: calc(var(--bot) + 106px) }
-body.nav:has(#navbar p) :is(#here, #recenter) { bottom: calc(var(--bot) + 140px) }
+body.nav:has(#missed:not([hidden])) :is(#here, #recenter) { bottom: calc(var(--bot) + 140px) }
 
 /* ---- repères sur la carte */
 .me { width: 28px; height: 28px; border-radius: 50%; background: #1769d2; border: 4px solid #fff; box-shadow: 0 1px 8px #0f2c4280 }

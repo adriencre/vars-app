@@ -156,6 +156,14 @@ function sheet(html: string, big = false) {
   // même panneau redessiné (un réglage vient de changer) : on garde la place dans la liste
   S.className = big ? 'big' : ''; S.hidden = false; S.scrollTop = was === head.textContent ? y : 0; $('#home').hidden = true
 }
+// Le clavier de l'iPhone recouvre la page sans la réduire : on remonte le panneau d'autant.
+const vv = window.visualViewport
+const keyboard = () => {
+  const k = Math.max(0, innerHeight - vv!.height)
+  document.documentElement.style.setProperty('--kb', `${k > 80 && vv!.scale === 1 ? k : 0}px`)
+  if (k > 80) scrollTo(0, 0) // Safari décale la page pour montrer le champ, déjà visible ici
+}
+vv?.addEventListener('resize', keyboard); vv?.addEventListener('scroll', keyboard)
 let leaving: ReturnType<typeof setTimeout> | undefined
 const slideOut = () => { S.style.transform = 'translateY(100%)'; clearTimeout(leaving); leaving = setTimeout(() => { S.style.transform = ''; if (nav) S.hidden = true; else close() }, calm.matches ? 0 : 180) }
 { // glisser vers le bas pour fermer
@@ -305,7 +313,9 @@ function navigate() {
     : [arrow(deg), `${km(left)} · ${said(deg).toLowerCase()}`, chip(named)]
   $('#banner').hidden = $('#navbar').hidden = false
   $('#banner').innerHTML = `${icon}<div><strong>${big}</strong>${small}</div>`
-  $('#navbar').innerHTML = `${missed ? `<p>${esc(missed.name)} : hors horaires connus</p>` : ''}<button data-do="stop" aria-label="Arrêter le guidage">${ico(CROSS)}</button><div><strong>${mins(rest)}</strong><span>${km(dist)} · arrivée ${hm(now() + rest)}</span></div><button data-do="steps">Étapes</button>`
+  // textes seulement : recréer les boutons à chaque point GPS ferait perdre l'appui en cours
+  $('#missed').hidden = !missed; $('#missed').textContent = missed ? `${missed.name} : hors horaires connus` : ''
+  $('#eta').innerHTML = `<strong>${mins(rest)}</strong><span>${km(dist)} · arrivée ${hm(now() + rest)}</span>`
   // seul le trajet restant est surligné
   setData('route', fc(plan.steps.slice(step).map((q, i) => ({ q, c: i || !q.coords.length || at.d > tol ? q.coords : [me!.p, ...q.coords.slice(at.i + 1)] })).filter(x => x.c.length > 1).map(x => line(x.c, { kind: x.q.kind }))))
   if (step !== before) zoomTo = s.kind === 'lift' ? 15.4 : 16.4
@@ -314,17 +324,21 @@ function navigate() {
 }
 
 // ---- recherche
-$('#search').onclick = () => {
-  sheet(`<input id="q" type="search" placeholder="Piste, remontée, restaurant" aria-label="Rechercher" autocomplete="off"><div id="hits"></div>`, true)
+/** Champ + liste. `extra` ajoute une ligne sous les résultats, selon le texte tapé. */
+function finder(hint: string, list: Place[], what: string, extra = (_: string) => '') {
+  sheet(`<input id="q" type="search" placeholder="${hint}" aria-label="${hint}" autocomplete="off" autocorrect="off" enterkeyhint="search"><div id="hits"></div>`, true)
   const q = $<HTMLInputElement>('#q')
   q.oninput = () => {
     const w = fold(q.value).split(/\s+/).filter(Boolean)
     const starts = (p: Place) => w.every(k => ` ${p.search}`.includes(` ${k}`)) // « 2 » : Mélézet 2 avant Mélézet 1 R12
-    const hits = places.map((p, i) => ({ p, i })).filter(x => w.every(k => x.p.search.includes(k))).sort((a, b) => +starts(b.p) - +starts(a.p) || a.p.name.localeCompare(b.p.name)).slice(0, 60)
-    $('#hits').innerHTML = hits.map(({ p, i }) => `<button data-do="pick" data-v="${i}">${p.color >= 0 ? dot(p.color) : ico(p === HOME ? HOUSE : p.ids.length ? CHAIR : FORK)}<b>${esc(p.name)}</b><small>${esc(p.sub)}</small></button>`).join('') || '<p>Aucun résultat. Essaie un nom du plan des pistes.</p>'
+    const hits = list.filter(p => w.every(k => p.search.includes(k))).sort((a, b) => +starts(b) - +starts(a) || a.name.localeCompare(b.name))
+    $('#hits').innerHTML = hits.map(p => `<button data-do="${what}" data-v="${places.indexOf(p)}">${p.color >= 0 ? dot(p.color) : ico(p === HOME ? HOUSE : p.ids.length ? CHAIR : FORK)}<b>${esc(p.name)}</b><small>${esc(p.sub)}</small></button>`).join('') + extra(q.value.trim()) || '<p>Aucun résultat. Essaie un nom du plan des pistes.</p>'
+    S.scrollTop = 0
   }
-  q.oninput(null as any); q.focus()
+  q.onkeydown = e => { if (e.key === 'Enter') q.blur() } // « Rechercher » range le clavier pour voir la liste
+  q.oninput(null as any); q.focus({ preventScroll: true })
 }
+$('#search').onclick = () => finder('Piste, remontée, restaurant', places, 'pick')
 act.pick = v => { const p = places[+v]; follow = false; map.easeTo({ center: p.p, zoom: 14.6 }); show(p) }
 // sans position, on l'active d'abord : onFix lance le trajet au premier point reçu
 $('#home').onclick = () => { if (me) go(HOME); else { dest = HOME; locate() } }
@@ -392,19 +406,18 @@ function record(f: Fix) {
 }
 const gpx = (r: Rec) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Foret Blanche" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(r.name)}</name><trkseg>\n${r.pts.map(p => `<trkpt lat="${p[1].toFixed(6)}" lon="${p[0].toFixed(6)}">${p[2] == null ? '' : `<ele>${p[2].toFixed(1)}</ele>`}<time>${new Date(p[3]).toISOString()}</time></trkpt>`).join('\n')}\n</trkseg></trk></gpx>`
 act.rec = () => {
-  if (!rec) return sheet(`<h2>Enregistrer une piste</h2><p>Place-toi tout en haut, lance l’enregistrement, puis arrête-le en bas. L’écran reste allumé.</p>
-    <input id="rn" maxlength="40" placeholder="Nom de la piste" aria-label="Nom de la piste" autocomplete="off">
-    <p class="warn" id="err" hidden>Écris le nom de la piste.</p><div class="row"><button class="go" data-do="recstart">Démarrer l’enregistrement</button></div>`)
+  if (!rec) return finder('Quelle piste enregistres-tu ?', places.filter(p => p.color >= 0), 'recname', t => t ? `<button data-do="recname" data-n="${esc(t)}"><i class="dot"></i><b>Autre piste : ${esc(t)}</b></button>` : '')
   if (rec.on) return sheet(`<h2>${esc(rec.name)}</h2><p>Enregistrement en cours, ${km(recLen())}.</p><div class="row"><button class="go" data-do="recstop">Arrêter</button></div>`)
   sheet(`<h2>${esc(rec.name)}</h2><p>${rec.pts.length < 2 ? 'Aucun tracé : le GPS n’a pas donné de position assez précise.' : `${km(recLen())} enregistrés, ${rec.pts.length} points.`}</p>
     <div class="row"><button class="go" data-do="recsend" ${rec.pts.length < 2 ? 'disabled' : ''}>Envoyer le fichier</button><button data-do="recdel">Effacer</button></div>
     <p class="note">Le tracé reste sur ce téléphone jusqu’à ce que tu l’effaces.</p>`)
 }
-act.recstart = () => {
-  const name = $<HTMLInputElement>('#rn').value.trim()
-  if (!name) { $('#err').hidden = false; return }
-  rec = { name, on: true, pts: [] }; saveRec(); close(); locate(); awake()
+act.recname = (v, e) => {
+  const p = places[+v], name = (e.dataset.n ?? `${p.name} (${p.sub.toLowerCase()})`).slice(0, 60)
+  sheet(`<h2>${esc(name)}</h2><p>Place-toi tout en haut, démarre, puis arrête en bas. Garde l’app ouverte : l’écran reste allumé.</p>
+    <div class="row"><button class="go" data-do="recstart" data-v="${esc(name)}">Démarrer l’enregistrement</button></div>`)
 }
+act.recstart = name => { rec = { name, on: true, pts: [] }; saveRec(); close(); locate(); awake() }
 act.recstop = () => { rec!.on = false; saveRec(); if (!nav) { lock?.release().catch(() => {}); lock = null }; act.rec('', S) }
 act.recdel = (_, b) => { if (b.dataset.sure) { rec = null; saveRec(); close() } else { b.dataset.sure = '1'; b.textContent = 'Effacer pour de bon' } }
 act.recsend = async () => {
