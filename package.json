@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test src/route.test.ts"
+    "test": "node --test src/route.test.ts src/status.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",

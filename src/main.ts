@@ -2,6 +2,7 @@ import './style.css'
 import { route, latest, snap, along, ahead, turn, metres, liftLabel, COLORS, PISTES_CLOSE, type Net, type Prefs, type Seed, type Route, type Step } from './route.ts'
 import { createMap, pisteData, liftData, fc, line, Marker, Bounds, HEX, HEADING } from './map.ts'
 import * as F from './friends.ts'
+import { load, setHours, CREST, type Status } from './status.ts'
 
 type LL = [number, number]
 type Facts = [string, string][] // valeur, légende
@@ -22,13 +23,19 @@ if (import.meta.env.DEV && location.search === '?demo') await import('./demo.ts'
 
 // ---- réglages, gardés sur le téléphone
 const today = new Date().toDateString()
-const conf = Object.assign({ colors: [true, true, true, true], pace: 1, margin: 15, closed: [] as string[], day: today, me: crypto.randomUUID() as string, name: '', group: '', hue: Math.floor(Math.random() * 360) }, JSON.parse(localStorage.getItem('fb') ?? '{}'))
-if (conf.day !== today) { conf.closed = []; conf.day = today } // une fermeture notée hier ne vaut plus aujourd'hui
+const conf = Object.assign({ colors: [true, true, true, true], pace: 1, margin: 15, closed: [] as string[], opened: [] as string[], day: today, me: crypto.randomUUID() as string, name: '', group: '', hue: Math.floor(Math.random() * 360) }, JSON.parse(localStorage.getItem('fb') ?? '{}'))
+if (conf.day !== today) { conf.closed = []; conf.opened = []; conf.day = today } // ce qui a été noté hier ne vaut plus aujourd'hui
 const save = () => localStorage.setItem('fb', JSON.stringify(conf))
 save()
 
 const net: Net = await fetch('/data/ski.json').then(r => { if (!r.ok) throw new Error('Données de la carte introuvables'); return r.json() })
-const map = createMap(net, conf.closed)
+// Dernier relevé des stations, gardé pour le hors ligne. Au-delà d'un jour il ne dit plus rien d'utile.
+let live: Status | null = JSON.parse(localStorage.getItem('fb-live') ?? 'null')
+const fresh = () => live && Date.now() - live.t < 86400000 ? live : null
+/** Fermé d'après les stations, sauf ce que le skieur a vu ouvert, plus ce qu'il a vu fermé. */
+const closed = (): string[] => [...new Set([...(fresh()?.closed ?? []).filter(i => !conf.opened.includes(i)), ...conf.closed])]
+if (fresh()) setHours(net, live!)
+const map = createMap(net, closed())
 if (import.meta.env.DEV) Object.assign(window, { map })
 const loaded = new Promise<void>(r => map.once('load', () => r()))
 const setData = (id: string, d: any) => loaded.then(() => (map.getSource(id) as any).setData(d))
@@ -47,7 +54,7 @@ const places: Place[] = []
     const low = Math.min(...g.map(w => net.nodes[w.nodes.at(-1)!][2])), len = g.reduce((x, w) => x + w.len, 0)
     places.push({ name: g[0].name, sub: `Piste ${COLORS[g[0].color]}`, color: g[0].color, p: net.nodes[top].slice(0, 2) as LL, to: [{ n: top, s: 0 }], ids: g.map(w => 'w' + w.id), info: [[km(len), 'de long'], [`${Math.round(net.nodes[top][2] - low)} m`, 'de dénivelé'], [`${Math.round(net.nodes[top][2])} m`, 'au départ']], search: '' })
   }
-  for (const l of net.lifts) places.push({ name: l.name, sub: liftLabel(l), color: -1, p: l.geom[0], to: [{ n: l.a, s: 0 }], ids: ['l' + l.id], info: [[hm(l.close * 60), l.est ? 'fermeture estimée' : 'dernier départ'], [mins(l.secs), 'de montée'], [`${Math.round(net.nodes[l.b][2])} m`, 'en haut']], search: '' })
+  for (const l of net.lifts) places.push({ name: l.name, sub: liftLabel(l), color: -1, p: l.geom[0], to: [{ n: l.a, s: 0 }], ids: ['l' + l.id], get info(): Facts { return [[hm(l.close * 60), l.est ? 'fermeture estimée' : 'dernier départ'], [mins(l.secs), 'de montée'], [`${Math.round(net.nodes[l.b][2])} m`, 'en haut']] }, search: '' })
   for (const p of net.poi) if (['restaurant', 'cafe', 'bar'].includes(p.kind)) places.push({ name: p.name, sub: p.kind === 'restaurant' ? 'Restaurant' : p.kind === 'bar' ? 'Bar' : 'Café', color: -1, p: p.p, to: snap(net, p.p, 600), ids: [], info: [], search: '' })
   places.push(HOME)
   for (const p of places) p.search = fold(p.name + ' ' + p.sub)
@@ -59,7 +66,7 @@ let flat = false
 let me: Fix | null = null, fixes: Fix[] = [], follow = false, watching = false
 let heading: number | null = null // direction du GPS seul : iOS redemande l’accès à la boussole à chaque lancement
 let dest: Place | null = null, plan: Route | null = null, nav = false, step = 0
-const prefs = (): Prefs => ({ colors: conf.colors, pace: conf.pace, closed: conf.closed })
+const prefs = (): Prefs => ({ colors: conf.colors, pace: conf.pace, closed: closed() })
 
 /** Sur une remontée : proche du câble et en progression régulière vers le haut. */
 function onLift() {
@@ -183,20 +190,46 @@ S.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<H
 
 function show(p: Place) {
   dest = p
-  const off = p.ids.length > 0 && p.ids.every(i => conf.closed.includes(i))
+  const off = p.ids.length > 0 && p.ids.every(i => closed().includes(i))
   sheet(`<h2>${p.color >= 0 ? dot(p.color) : ''}${esc(p.name)}</h2><p>${esc(p.sub)}</p>${facts(p.info)}
     <div class="row"><button class="go" data-do="go">Y aller</button>${p.ids.length ? `<button data-do="toggle">${off ? 'Marquer ouverte' : 'Marquer fermée'}</button>` : ''}</div>
     ${net.ways.some(w => w.est && p.ids.includes('w' + w.id)) ? '<p class="note">Tracé repéré sur photo aérienne, à confirmer sur place.</p>' : ''}
-    ${p.ids.length ? '<p class="note">L’ouverture en direct n’est pas connue de l’app. Une fermeture que tu marques est évitée jusqu’à ce soir.</p>' : ''}`)
+    ${p.ids.length ? `<p class="${off ? 'warn' : 'note'}">${official(p.ids)}</p><p class="note">Ce que tu marques toi-même passe avant, jusqu’à ce soir.</p>` : ''}`)
+}
+const taken = (t: number) => `${new Date(t).toDateString() === new Date().toDateString() ? '' : 'hier à '}${hm(new Date(t).getHours() * 3600 + new Date(t).getMinutes() * 60)}`
+function official(ids: string[]) {
+  const s = fresh()
+  if (ids.every(i => conf.closed.includes(i))) return 'Fermée : c’est toi qui l’as marquée.'
+  if (ids.every(i => conf.opened.includes(i))) return 'Ouverte : c’est toi qui l’as marquée.'
+  if (!s) return 'Ouverture inconnue : pas de relevé des stations depuis 24 h.'
+  if (ids.every(i => s.closed.includes(i))) return `Fermée d’après les stations${!s.link && ids.some(i => CREST.includes(i)) ? ', comme la liaison Vars-Risoul' : ''}, relevé de ${taken(s.t)}.`
+  return ids.some(i => s.known.includes(i)) ? `Ouverte ou prévue ouverte d’après la station, relevé de ${taken(s.t)}.` : 'La station ne publie pas l’ouverture de celle-ci.'
 }
 act.locate = () => locate()
 act.go = () => dest && go(dest)
 act.toggle = () => {
-  const p = dest!, off = p.ids.every(i => conf.closed.includes(i))
-  conf.closed = off ? conf.closed.filter((i: string) => !p.ids.includes(i)) : [...new Set([...conf.closed, ...p.ids])]
+  const p = dest!, off = p.ids.every(i => closed().includes(i)), rest = (a: string[]) => a.filter(i => !p.ids.includes(i))
+  conf.closed = off ? rest(conf.closed) : [...rest(conf.closed), ...p.ids]
+  conf.opened = off ? [...rest(conf.opened), ...p.ids] : rest(conf.opened)
   changed(); show(p)
 }
-function changed() { L = null; save(); setData('pistes', pisteData(net, conf.closed)); setData('lifts', liftData(net, conf.closed)); refresh() }
+function changed() { L = null; save(); setData('pistes', pisteData(net, closed())); setData('lifts', liftData(net, closed())); refresh() }
+
+let asking = false
+/** Redemande l'état aux stations s'il a plus de 10 min. Sans réseau, on garde le dernier relevé. */
+async function update() {
+  if (asking || !navigator.onLine || (live && Date.now() - live.t < 600000)) return
+  asking = true
+  const state = () => closed().sort().join() + net.lifts.map(l => [l.open, l.close, l.est]), before = state()
+  try { live = await load(net); setHours(net, live); localStorage.setItem('fb-live', JSON.stringify(live)) } catch (e) { console.warn('Ouvertures', e); return } finally { asking = false }
+  if (state() === before) return
+  changed()
+  if (nav && me && seeds().length) {
+    const r = find(seeds(), dest!.to, now())
+    if (r) { plan = r; step = 0; navigate() } else sheet('<h2>Une fermeture bloque ton trajet</h2><p class="warn">Les stations viennent de fermer une piste ou une remontée, et il n’y a pas d’autre chemin avec tes couleurs. Suis le balisage et demande aux pisteurs.</p>')
+  } else if (!nav && plan && S.querySelector('.hero')) go(dest!)
+}
+addEventListener('online', update); setInterval(update, 60000)
 
 function drawRoute() { setData('route', fc(plan ? plan.steps.filter(s => s.coords.length > 1).map(s => line(s.coords, { kind: s.kind })) : [])) }
 
@@ -231,7 +264,7 @@ function noRoute(p: Place, s: Seed[], t: number) {
   const c = [...conf.colors]; let need: number[] = []
   for (let i = 0; i < 4; i++) if (!c[i]) { c[i] = true; need.push(i); if (route(net, { ...prefs(), colors: c, anyHour: true }, s, p.to, t)) break; if (i === 3) need = [] }
   if (need.length && !route(net, { ...prefs(), colors: c, anyHour: true }, s, p.to, t)) need = []
-  sheet(`<h2>Pas de trajet vers ${esc(p.name)}</h2><p>${need.length ? `Avec tes couleurs, c’est impossible. Il faudrait aussi accepter : ${need.map(i => dot(i) + COLORS[i]).join(', ')}.` : 'Les pistes ou remontées nécessaires sont marquées fermées. Tu peux les rouvrir dans les réglages.'}</p>
+  sheet(`<h2>Pas de trajet vers ${esc(p.name)}</h2><p>${need.length ? `Avec tes couleurs, c’est impossible. Il faudrait aussi accepter : ${need.map(i => dot(i) + COLORS[i]).join(', ')}.` : 'Les pistes ou remontées nécessaires sont fermées. Si tu en vois une ouverte, touche-la sur la carte puis « Marquer ouverte ».'}</p>
     <div class="row"><button data-do="settings">Changer mes couleurs</button></div>
     <p class="note">Pour rentrer autrement : <a href="https://www.vars.com/fr/a-faire-sur-place/circuler-sur-place/navettes-gratuites-de-vars/" target="_blank" rel="noopener">navettes gratuites de Vars</a>.</p>`)
 }
@@ -240,7 +273,7 @@ const stepsHtml = (r: Route, cur: number) => `<ol>${r.steps.map((s, i) => i < cu
 // ---- guidage : caméra derrière le skieur, carte dans le sens de la marche
 let lock: WakeLockSentinel | null = null
 const awake = () => navigator.wakeLock?.request('screen').then(l => { lock = l }).catch(() => {})
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); if (nav || rec?.on) awake() } })
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); update(); if (nav || rec?.on) awake() } })
 let anim = 0, course = 0, zoomTo: number | null = null, holding = false
 /** Le GPS donne un point par seconde : on glisse de l'un à l'autre, repère et caméra ensemble. */
 function glide(to: LL, bearing: number) {
@@ -352,7 +385,8 @@ function settings() {
     <section class="card"><h3>Pistes acceptées</h3><div class="picks">${COLORS.map((c, i) => `<button data-do="color" data-v="${i}" aria-pressed="${conf.colors[i]}" style="--c:${HEX[i]}">${dot(i)}${c[0].toUpperCase()}${c.slice(1)}s</button>`).join('')}</div>
     <h3>Allure</h3>${seg('pace', [[0, 'Tranquille'], [1, 'Normale'], [2, 'Rapide']], conf.pace)}
     <h3>Marge pour rentrer</h3>${seg('margin', [10, 15, 30, 45].map(m => [m, `${m} min`]), conf.margin)}
-    ${conf.closed.length ? '<div class="row"><button data-do="reopen">Rouvrir tout ce que j’ai marqué fermé</button></div>' : ''}</section>
+    ${conf.closed.length || conf.opened.length ? '<div class="row"><button data-do="reopen">Oublier ce que j’ai marqué</button></div>' : ''}</section>
+    <section class="card"><h3>Ouvertures</h3><p>${fresh() ? `Relevé des stations de ${taken(live!.t)}. Liaison Vars-Risoul ${live!.link ? 'ouverte ou prévue' : 'fermée'}. Les pistes fermées sont en pointillés gris et évitées.` : 'Pas de relevé depuis 24 h : les fermetures sont inconnues.'} Mis à jour tout seul dès qu’il y a du réseau.</p></section>
     <section class="card"><h3>Carte hors connexion</h3><p id="off">À télécharger en Wi-Fi, environ 20 Mo.</p><div class="row"><button class="go" data-do="download">Télécharger la carte</button></div>
     ${installed ? '' : '<p class="note">D’abord, ajoute l’app : bouton Partager de Safari, puis « Sur l’écran d’accueil ». Ouvre-la depuis l’icône et télécharge la carte là.</p>'}</section>
     <section class="card"><h3>Piste manquante</h3><p>Descends-la avec l’app ouverte à l’écran : le tracé s’enregistre.</p><div class="row"><button data-do="rec">${rec ? 'Voir mon enregistrement' : 'Enregistrer une piste'}</button></div></section>
@@ -363,7 +397,7 @@ act.settings = settings; $('#settings').onclick = settings
 act.color = v => { const c = [...conf.colors]; c[+v] = !c[+v]; if (c.some(Boolean)) conf.colors = c; changed(); settings() }
 act.pace = v => { conf.pace = +v; changed(); settings() }
 act.margin = v => { conf.margin = +v; changed(); settings() }
-act.reopen = () => { conf.closed = []; changed(); settings() }
+act.reopen = () => { conf.closed = []; conf.opened = []; changed(); settings() }
 const demList = () => fetch('/data/dem.json').then(r => r.json() as Promise<string[]>)
 async function offline() {
   if (!('caches' in window)) return
@@ -488,7 +522,7 @@ map.on('click', e => {
 $('#locate').onclick = locate
 $('#dim').onclick = () => { flat = !flat; $('#dim').textContent = flat ? '3D' : '2D'; $('#dim').ariaLabel = flat ? 'Passer en relief' : 'Passer en vue à plat'; if (nav) recenter(); else map.easeTo({ pitch: flat ? 0 : 62, bearing: flat ? 0 : HEADING }) }
 
-saveRec(); refresh(); drawFriends(); join()
+saveRec(); refresh(); update(); drawFriends(); join()
 if (F.cleanCode(location.hash) && !conf.group) group()
 // déjà autorisé : on démarre le GPS sans redemander
 navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') locate() }).catch(() => {})
